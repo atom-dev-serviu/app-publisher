@@ -12,12 +12,18 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.Hosting", "src\Te
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.RegressionTests", "tests\Templates.RegressionTests\Templates.RegressionTests.csproj", "{00922A52-ED05-4325-9278-36ACD555A520}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Serviu.Publisher.Cli", "src\Serviu.Publisher.Cli\Serviu.Publisher.Cli.csproj", "{9F44E5C4-2992-41B8-AE64-1D908E866B2A}"
+EndProject
 Global
  GlobalSection(SolutionConfigurationPlatforms) = preSolution
   Debug|Any CPU = Debug|Any CPU
   Release|Any CPU = Release|Any CPU
  EndGlobalSection
  GlobalSection(ProjectConfigurationPlatforms) = postSolution
+  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Release|Any CPU.Build.0 = Release|Any CPU
   {B71349F6-90A8-46D7-9472-F8EDCE40A1A1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
   {B71349F6-90A8-46D7-9472-F8EDCE40A1A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
   {B71349F6-90A8-46D7-9472-F8EDCE40A1A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
