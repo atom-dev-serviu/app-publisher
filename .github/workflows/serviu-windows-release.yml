@@ -1,0 +1,144 @@
+name: Serviu - Windows publish bundle
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: serviu-windows-bundle-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release source and regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NuGetPackageSourceCredentials_serviu_private: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify immutable release source is in main history
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]] || {
+            echo "::error::Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-preview.N"; exit 1;
+          }
+          test "$(git rev-parse 'refs/tags/'"$TAG"'^{commit}')" = "$(git rev-parse HEAD)"
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::Release tag is not in the main branch history"; exit 1;
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore and build
+        run: |
+          dotnet restore Templates.sln
+          dotnet build Templates.sln -c Release --no-restore
+
+      - name: Fast regressions (xUnit v3)
+        run: dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-not-trait "Category=SqlServer"
+
+      - name: Confirm Docker is available
+        run: docker info
+
+      - name: SQL Server regressions (Testcontainers)
+        run: dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-trait "Category=SqlServer"
+
+  package:
+    name: Publish Windows x64 self-contained and attach to release
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: read
+    env:
+      NuGetPackageSourceCredentials_serviu_private: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish Hosting for Serviu
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/Templates.Hosting/Templates.Hosting.csproj \
+            -c Release \
+            -f net10.0 \
+            -r win-x64 \
+            --self-contained true \
+            -p:PublishReadyToRun=false \
+            -o artifacts/serviu/win-x64
+
+          test -s artifacts/serviu/win-x64/Templates.Hosting.exe
+          test -s artifacts/serviu/win-x64/Templates.Hosting.dll
+          test -s artifacts/serviu/win-x64/Templates.Hosting.runtimeconfig.json
+
+      - name: Build versioned ZIP and SHA256 checksum
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          PACKAGE="Templates.Hosting-${TAG}-win-x64-self-contained.zip"
+          (cd artifacts/serviu/win-x64 && zip -q -r "../../../dist/$PACKAGE" .)
+          (cd dist && sha256sum "$PACKAGE" > "$PACKAGE.sha256")
+          test -s "dist/$PACKAGE"
+          test -s "dist/$PACKAGE.sha256"
+
+      - name: Retain Windows bundle in GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: serviu-windows-${{ github.event.release.tag_name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach package and checksum to this GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.zip dist/*.sha256
+
+      - name: Record release provenance
+        if: always()
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          {
+            echo "Release: $TAG"
+            echo "Repository: ${{ github.repository }}"
+            echo "Source commit: ${{ github.sha }}"
+            echo "Target: Windows x64, net10.0, Release, self-contained"
+            echo "Distribution: ZIP + SHA256 in GitHub Release and Actions artifacts"
+            echo "No installation, IIS configuration or server deployment was performed."
+          } >> "$GITHUB_STEP_SUMMARY"

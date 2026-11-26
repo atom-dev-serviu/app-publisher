@@ -1,0 +1,106 @@
+name: Template Service - Railway staging manual deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      owner_sha:
+        description: Exact approved template-service main SHA (40 lowercase hex characters)
+        required: true
+        type: string
+      service_id:
+        description: Existing Railway staging Service ID (UUID); temporary until a dedicated service is assigned
+        required: true
+        type: string
+      confirmation:
+        description: Type PUBLISH_STAGING_TEMPLATE_SERVICE
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: template-service-railway-staging
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'PUBLISH_STAGING_TEMPLATE_SERVICE'
+    runs-on: ubuntu-24.04
+    environment: qa-internal
+    timeout-minutes: 65
+    steps:
+      - name: Validate approved owner SHA, Railway service and deploy credentials
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.owner_sha }}
+          SERVICE_ID: ${{ inputs.service_id }}
+          DEPLOY_TOKEN: ${{ secrets.SERVIU_QA_RAILWAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Full 40-character owner SHA required"; exit 1; }
+          [[ "$SERVICE_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || { echo "::error::Existing Railway Service ID must be a UUID"; exit 1; }
+          test -n "$DEPLOY_TOKEN" || { echo "::error::Missing SERVIU_QA_RAILWAY_TOKEN"; exit 1; }
+          actual="$(gh api repos/atom-dev-serviu/template-service/branches/main --jq '.commit.sha')"
+          test "$actual" = "$EXPECTED" || { echo "::error::Owner main differs from approved SHA"; exit 1; }
+
+      - name: Checkout approved owner source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.owner_sha }}
+          persist-credentials: false
+
+      - name: Verify checked-out source and Docker build context
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.owner_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test -f Dockerfile
+          test -f src/Templates.Hosting/Templates.Hosting.csproj
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pinned Railway CLI
+        run: npm install --global @railway/cli@5.23.3
+
+      - name: Refuse remote build without a secure private NuGet credential mechanism
+        shell: bash
+        run: |
+          echo "::error::Authentication.* packages require a private NuGet credential during the remote Docker build. railway up does not forward the BuildKit secret required by this template. Configure and verify a secret-safe build pipeline before enabling this deploy."
+          exit 1
+
+      - name: Deploy exact owner source to existing Railway staging service
+        shell: bash
+        env:
+          RAILWAY_TOKEN: ${{ secrets.SERVIU_QA_RAILWAY_TOKEN }}
+          SERVICE_ID: ${{ inputs.service_id }}
+          OWNER_SHA: ${{ inputs.owner_sha }}
+        run: |
+          set -euo pipefail
+          railway up . --path-as-root \
+            --project 5c664b76-a2d8-48c2-8a44-441f5b8fd05a \
+            --environment aef5bc5d-ba98-4d61-9a83-31b4568277b9 \
+            --service "$SERVICE_ID" \
+            --ci -m "Template Service staging $OWNER_SHA"
+
+      - name: Record release provenance
+        if: always()
+        shell: bash
+        env:
+          OWNER_SHA: ${{ inputs.owner_sha }}
+          SERVICE_ID: ${{ inputs.service_id }}
+        run: |
+          {
+            echo "Owner repository: atom-dev-serviu/template-service"
+            echo "Owner SHA: $OWNER_SHA"
+            echo "Target: serviu-deploy / staging"
+            echo "Railway Service ID: $SERVICE_ID"
+            echo "Deployment is manual; this does not provision a new Railway service."
+            echo "WARNING: Demo Hosting has no authentication. Never expose publicly without controls."
+          } >> "$GITHUB_STEP_SUMMARY"

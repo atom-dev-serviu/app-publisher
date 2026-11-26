@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="VSlices.Spaces" Version="0.6.0-preview.2" />
+    <Using Include="LanguageExt" />
+    <Using Include="LanguageExt.Common" />
+    <Using Include="VSlices.Spaces.Traits" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,103 @@
+{
+  "schema_version": 2,
+  "source": "atom-dev-serviu/template-service",
+  "source_framework": "0.6.0-preview.2",
+  "description": "Exact Git blob hashes of removable Item demonstration at VSlices 0.6.0-preview.2, with Items module local algebras and without legacy Ports. Remove only verified pristine files; Hosting authentication is preserved.",
+  "items": [
+    {
+      "path": "src/Templates.Spaces/Definitions/Item.cs",
+      "sha": "6a57efc5be004357b5418601fe3343c585e5ca98",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Spaces/Definitions/ItemId.cs",
+      "sha": "2bc3b2924b410d4628077d12084a2f8d63c850d3",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Spaces/Definitions/ItemName.cs",
+      "sha": "53647b9c9be48309c1b2695736691c0d329a4d6a",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Work/Items/Features/CreateItem.cs",
+      "sha": "07fe7bd067765d9d04d207061c69bdf5691488b8",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Work/Items/Features/ReadItem.cs",
+      "sha": "1a279b9b12ea609524926b103b51e3368278ee50",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Work/Items/Features/UpdateItem.cs",
+      "sha": "f627587f7021cf2507206dd7e65a6a68591fa6f9",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Work/Items/Features/DeleteItem.cs",
+      "sha": "f7a9a2f1d01a5c653322eba42a5bba1cf01e3a25",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Work/Items/ItemAlgebra.cs",
+      "sha": "c9fd107a7ec5425a74b6372d5727e0a6cbc8af10",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Grounding/InMemoryItemsRepository.cs",
+      "sha": "5c8c73ff16c99528a949b5ef530cdf817b9feaf9",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Grounding/DataAccess/EfItemsRepository.cs",
+      "sha": "138565c0deed2a5898c74b4d6a3707f88b23274c",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Grounding/DataAccess/ItemsDbContext.cs",
+      "sha": "91c4e4c7f31ba515f76086255b45802207941c2e",
+      "action": "delete"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/ItemFeatureAlgebraTests.cs",
+      "sha": "8e2648b40981bfde8cd39915f6905f8275d083cf",
+      "action": "delete"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/ItemsFastTests.cs",
+      "sha": "d2f01bee685232bde53909aadf0cee95593dcfae",
+      "action": "delete"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/ItemsSqlServerTests.cs",
+      "sha": "acab7acd2ef25152319a8e38012a281368fdebcd",
+      "action": "delete"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/TemplateItemTests.cs",
+      "sha": "c479f06d137ad5d3cb8f3776b33dc2eee75e3e0f",
+      "action": "delete"
+    },
+    {
+      "path": "src/Templates.Hosting/Program.cs",
+      "sha": "d630574ed000df0d7c20f73b4124b43f6db065db",
+      "action": "strip-marked"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/FeatureModelingLawsTests.cs",
+      "sha": "44cfd0d6596fb09c9a56d07294c93ac4d51c91e8",
+      "action": "replace-feature-laws"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/SpacesModelingLawsTests.cs",
+      "sha": "beb299805e1461c20861ace191bef85a5c5ec108",
+      "action": "replace-spaces-laws"
+    },
+    {
+      "path": "tests/Templates.RegressionTests/ItemsInMemoryContractTests.cs",
+      "sha": "26d0d298baca8b8c903ccff7562186d11232ae5d",
+      "action": "delete"
+    }
+  ]
+}
