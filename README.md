@@ -1,3 +1,29 @@
+# SERVIU Publisher
+
+Nueva realización VSlices/C# de la herramienta de publicación coordinada. Estado: bootstrap CLI; no realiza despliegues.
+
+## Fuentes vigentes
+
+- [Levantamiento de Alcance](docs/behavior-matrix-review.md)
+- [Decisión tecnológica](docs/decisions/001-powershell-to-vslices-csharp.md)
+- [Corte 01 — Landing](docs/scope/cut-01-landing-initial-installation.md)
+- [Continuidad con PowerShell](docs/history/README.md)
+
+## Ejecutar el bootstrap
+
+```powershell
+dotnet run --project src/Serviu.Publisher.Cli -c Release -- --help
+dotnet run --project src/Serviu.Publisher.Cli -c Release -- scope
+dotnet publish src/Serviu.Publisher.Cli -c Release -r win-x64 --self-contained true -o artifacts/publisher
+.\artifacts\publisher\serviu-publisher.exe scope
+```
+
+Requiere SDK .NET 10 para construir. El proyecto CLI no consume aún APIs VSlices ni paquetes privados; no implementa planificación, autenticación ni publicación. Los comandos desconocidos devuelven código 2 sin efectos. No confundir el ejemplo HTTP de la plantilla con el producto Publisher. La solución y CI heredadas aún requieren adaptación al nuevo tipo de aplicación.
+
+## Referencia histórica de la plantilla de servicio
+
+El texto siguiente conserva las instrucciones del template; no define el alcance ni los requisitos del Publisher.
+
 # VSlices Service Template
 
 Plantilla inicial para servicios de Serviu con .NET 10 y VSlices. La verificación efectiva del commit debe consultarse en GitHub Actions.
