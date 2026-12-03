@@ -1,9 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="VSlices.Work" Version="0.6.0-preview.2" />
-    <PackageReference Include="Authentication.Work" Version="0.1.0-preview.1" />
     <PackageReference Include="VSlices.Work.DataAccess" Version="0.6.0-preview.2" />
-    <ProjectReference Include="../Templates.Spaces/Templates.Spaces.csproj" />
+    <ProjectReference Include="../Publisher.Spaces/Publisher.Spaces.csproj" />
     <Using Include="LanguageExt" />
     <Using Include="LanguageExt.Common" />
     <Using Include="LanguageExt.Prelude" Static="true" />

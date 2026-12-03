@@ -2,17 +2,15 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.Spaces", "src\Templates.Spaces\Templates.Spaces.csproj", "{B71349F6-90A8-46D7-9472-F8EDCE40A1A1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Publisher.Spaces", "src\Publisher.Spaces\Publisher.Spaces.csproj", "{B71349F6-90A8-46D7-9472-F8EDCE40A1A1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.Work", "src\Templates.Work\Templates.Work.csproj", "{8396B3AD-0BDA-470B-892D-BA15C2B8DFF2}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Publisher.Work", "src\Publisher.Work\Publisher.Work.csproj", "{8396B3AD-0BDA-470B-892D-BA15C2B8DFF2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.Grounding", "src\Templates.Grounding\Templates.Grounding.csproj", "{424FD72B-9D0F-4E35-AE97-0EE09F1E7B69}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Publisher.Grounding", "src\Publisher.Grounding\Publisher.Grounding.csproj", "{424FD72B-9D0F-4E35-AE97-0EE09F1E7B69}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.Hosting", "src\Templates.Hosting\Templates.Hosting.csproj", "{A599DEBF-E066-49DB-9BD1-434C20FCA839}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Publisher.Hosting", "src\Publisher.Hosting\Publisher.Hosting.csproj", "{A599DEBF-E066-49DB-9BD1-434C20FCA839}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Templates.RegressionTests", "tests\Templates.RegressionTests\Templates.RegressionTests.csproj", "{00922A52-ED05-4325-9278-36ACD555A520}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Serviu.Publisher.Cli", "src\Serviu.Publisher.Cli\Serviu.Publisher.Cli.csproj", "{9F44E5C4-2992-41B8-AE64-1D908E866B2A}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Publisher.RegressionTests", "tests\Publisher.RegressionTests\Publisher.RegressionTests.csproj", "{00922A52-ED05-4325-9278-36ACD555A520}"
 EndProject
 Global
  GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -20,10 +18,6 @@ Global
   Release|Any CPU = Release|Any CPU
  EndGlobalSection
  GlobalSection(ProjectConfigurationPlatforms) = postSolution
-  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Debug|Any CPU.Build.0 = Debug|Any CPU
-  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Release|Any CPU.ActiveCfg = Release|Any CPU
-  {9F44E5C4-2992-41B8-AE64-1D908E866B2A}.Release|Any CPU.Build.0 = Release|Any CPU
   {B71349F6-90A8-46D7-9472-F8EDCE40A1A1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
   {B71349F6-90A8-46D7-9472-F8EDCE40A1A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
   {B71349F6-90A8-46D7-9472-F8EDCE40A1A1}.Release|Any CPU.ActiveCfg = Release|Any CPU

@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <AssemblyName>serviu-publisher</AssemblyName>
-    <RootNamespace>Serviu.Publisher.Cli</RootNamespace>
-  </PropertyGroup>
-</Project>

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>app-publisher</AssemblyName>
+    <RootNamespace>Publisher.Hosting</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Publisher.Grounding/Publisher.Grounding.csproj" />
+  </ItemGroup>
+</Project>

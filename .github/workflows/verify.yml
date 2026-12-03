@@ -1,91 +1,23 @@
-name: Service verification
-
+name: Publisher verification
 on:
   push:
-    branches:
-      - main
-      - 'infer/**'
-      - 'test/**'
-      - 'verify/**'
   pull_request:
   workflow_dispatch:
-    inputs:
-      level:
-        description: "Manual verification level (PRs to main always run integration)"
-        required: true
-        type: choice
-        options: [integration, fast, build]
-        default: integration
-
 permissions:
   contents: read
-  packages: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  verification:
-    name: Verify service
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env:
-      NuGetPackageSourceCredentials_serviu_private: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Select tier (fail closed on unknown branches)
-        id: tier
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          MANUAL_LEVEL: ${{ inputs.level }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT" == "workflow_dispatch" ]]; then
-            level="${MANUAL_LEVEL:-integration}"
-          else
-            branch="$REF_NAME"
-            # On pull requests, the destination is authoritative. A direct
-            # PR from infer/* to main must NEVER avoid integrated tests.
-            if [[ "$EVENT" == "pull_request" ]]; then branch="$BASE_REF"; fi
-            case "$branch" in
-              infer/*) level=build ;;
-              test/*) level=fast ;;
-              verify/*|main) level=integration ;;
-              *) level=integration ;;
-            esac
-          fi
-          case "$level" in build|fast|integration) ;; *) exit 1 ;; esac
-          echo "level=$level" >> "$GITHUB_OUTPUT"
-          echo "Verification tier: $level" >> "$GITHUB_STEP_SUMMARY"
-          echo "Event: $EVENT; destination: ${BASE_REF:-<push>}; source: ${HEAD_REF:-$REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-
-      - name: Restore
-        run: dotnet restore Templates.sln
-
-      - name: Compile (all tiers)
-        run: dotnet build Templates.sln -c Release --no-restore
-
-      - name: Fast semantic and behavioral regressions (test/* and higher)
-        if: steps.tier.outputs.level == 'fast' || steps.tier.outputs.level == 'integration'
-        run: dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-not-trait "Category=SqlServer"
-
-      - name: Confirm Docker availability (verify/* and main only)
-        if: steps.tier.outputs.level == 'integration'
-        run: docker info
-
-      - name: SQL Server / Testcontainers regressions (verify/* and main only)
-        if: steps.tier.outputs.level == 'integration'
-        run: dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-trait "Category=SqlServer"
-
-      - name: Publish Hosting (verify/* and main only)
-        if: steps.tier.outputs.level == 'integration'
-        run: dotnet publish src/Templates.Hosting/Templates.Hosting.csproj -c Release --no-build -o artifacts/hosting
+      - run: dotnet restore Publisher.sln --configfile NuGet.Config
+      - run: dotnet build Publisher.sln -c Release --no-restore
+      - run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
+      - run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
+      - run: dotnet artifacts/publisher/app-publisher.dll scope
