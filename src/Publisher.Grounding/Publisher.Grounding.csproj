@@ -3,4 +3,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <ProjectReference Include="../Publisher.Work/Publisher.Work.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="ProvisionLaboratoryIis.ps1" LogicalName="Publisher.Grounding.ProvisionLaboratoryIis.ps1" />
+  </ItemGroup>
 </Project>

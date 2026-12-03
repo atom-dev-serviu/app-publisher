@@ -10,6 +10,8 @@ using Publisher.Work.Planning;
 using Publisher.Work.Planning.Features;
 using Publisher.Work.Preparation;
 using Publisher.Work.Preparation.Features;
+using Publisher.Work.Laboratory;
+using Publisher.Work.Laboratory.Features;
 
 namespace Publisher.Hosting;
 
@@ -20,7 +22,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO SOURCE NEW_ROOT FIRST_PORT [--apply]]");
             return 0;
         }
 
@@ -34,6 +36,47 @@ public static class CommandLine
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}"); return 0; }
+        if (args.Length is 7 or 8 && args[0] == "lab" && args[1] == "bootstrap")
+        {
+            if (args.Length == 8 && args[7] != "--apply") return Fail("Only --apply is accepted after the first port.");
+            if (!int.TryParse(args[6], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port))
+                return Fail("First port must be a decimal integer.");
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var composition = new CompositionAlgebra(new AppHostInspector().Inspect);
+                var runtime = new LaboratoryAlgebra(composition, profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision);
+                var request = from name in ProfileName.Transform(new(args[2]))
+                              from repository in RepositoryReference.Transform(new(args[3]))
+                              from profile in Profile.Transform(new(name, repository))
+                              from source in LocalSourceDirectory.Transform(new(Path.GetFullPath(args[4])))
+                              from destination in WindowsInstallDirectory.Transform(new(args[5]))
+                              from first in LaboratoryPort.Transform(new(port))
+                              select new PlanLaboratoryProfile.Request(profile, source, destination, first);
+                return request.Match(Succ: req => PlanLaboratoryProfile.Get(req).Run(runtime).Match(
+                    Succ: result =>
+                    {
+                        var plan = result.Plan;
+                        output.WriteLine($"New local Staging laboratory profile: {plan.Profile.Name.Value}");
+                        output.WriteLine("New root: " + plan.Root.Value);
+                        foreach (var target in plan.Targets)
+                            output.WriteLine($"{target.Application.Resource.Value}\t{target.Binding.Application.SiteName}\t{target.Destination.Value}\t{target.Binding.Address.Value}");
+                        if (args.Length == 7)
+                        {
+                            output.WriteLine("Preview only. IIS availability and profile conflicts are checked on --apply. No files, profiles or IIS resources were created.");
+                            return 0;
+                        }
+                        return BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime).Match(
+                            Succ: _ => { output.WriteLine("Local IIS resources and Publisher profile created. No applications deployed or started."); return 0; },
+                            Fail: e => Fail(e.ToString() + " Inspect the displayed resources before retrying; partial creation is possible."));
+                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            { return Fail("Laboratory bootstrap failed: " + ex.Message); }
+        }
         if (args is ["composition", "inspect", var directory])
         {
             try

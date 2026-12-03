@@ -1,6 +1,6 @@
 # App Publisher
 
-Public application publication tool, developed in C# using VSlices. The first use case is the coordinated initial installation of a Composition on prepared Windows/IIS infrastructure. This checkpoint implements reproducible build, profile registration, version/source inspection, read-only installation planning and complete artifact preparation. **No real installation, IIS start/stop or SQL modification command is exposed.**
+Public application publication tool, developed in C# using VSlices. The first use case is the coordinated initial installation of a Composition on prepared Windows/IIS infrastructure. This checkpoint implements reproducible build, profile registration, version/source inspection, read-only installation planning and complete artifact preparation. **No application deployment, IIS start/stop or SQL modification command is exposed.** Optional local laboratory bootstrap can create new empty IIS resources.
 
 ## Build and execute
 
@@ -31,8 +31,13 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `plan PROFILE TAG ENV` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `prepare PROFILE TAG ENV` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
 | `stage PROFILE TAG ENV` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
+| `lab bootstrap NAME OWNER/REPO SOURCE NEW_ROOT FIRST_PORT [--apply]` | Previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
 ENV is explicitly `Staging` or `Production`. `plan` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. Avoid shell echo/history when providing it. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
+
+### Prepare a local IIS laboratory
+
+See [local laboratory bootstrap](docs/development/increments/01c-local-laboratory-bootstrap.md) for preview/apply usage and prerequisites. This is optional and restricted to new local Staging resources, not provisioning in SERVIU.
 
 ### Source convention (provisional)
 
