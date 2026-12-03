@@ -170,12 +170,12 @@ public sealed class FileDifferentialPublicationJournal(string root)
             source.Participants.Select(p => new ParticipantTagObservation(p.Source.Path.Value,
                 p.Tag.Value, p.TagObject.Value, p.Source.Commit.Value)).ToImmutableArray());
         var workspace = new SourceWorkspaceObservation(m.Workspace.Id.Value, m.Workspace.Directory.Value, observed);
-        var stored = new StoredManifest(m.Bindings.Profile.Value, m.Bindings.Environment.Value,
+        var stored = new StoredDifferentialManifest(m.Bindings.Profile.Value, m.Bindings.Environment.Value,
             source.Version.Repository.Value, source.Version.Tag.Value, workspace,
             m.Bindings.Bindings.Select(b => new FilePublicationJournal.StoredPublicationBinding(
                 b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath, b.Address.Value,
                 b.Destination.Value, b.Pool.Value)).ToImmutableArray(),
-            m.Targets.Select(t => new StoredTarget(t.Application.Resource.Value, t.Operation.Value,
+            m.Targets.Select(t => new StoredDifferentialTarget(t.Application.Resource.Value, t.Operation.Value,
                 t.RequiredCommit, t.PriorAttempt?.Value, t.PriorCommit, t.Artifact?.Files.Select(f =>
                     new ArtifactFileObservation(f.RelativePath, f.Sha256, f.Length)).ToImmutableArray() ??
                     default)).ToImmutableArray());
@@ -186,11 +186,11 @@ public sealed class FileDifferentialPublicationJournal(string root)
     }
 
     internal sealed record StoredAttempt(int Format, Guid Id, DateTimeOffset OpenedAt,
-        StoredManifest Manifest, ImmutableArray<FilePublicationJournal.StoredEvent> Events);
-    internal sealed record StoredManifest(string Profile, string Environment, string Repository,
+        StoredDifferentialManifest Manifest, ImmutableArray<FilePublicationJournal.StoredEvent> Events);
+    internal sealed record StoredDifferentialManifest(string Profile, string Environment, string Repository,
         string Tag, SourceWorkspaceObservation Workspace,
         ImmutableArray<FilePublicationJournal.StoredPublicationBinding> Bindings,
-        ImmutableArray<StoredTarget> Targets);
-    internal sealed record StoredTarget(string Resource, string Operation, string RequiredCommit,
+        ImmutableArray<StoredDifferentialTarget> Targets);
+    internal sealed record StoredDifferentialTarget(string Resource, string Operation, string RequiredCommit,
         Guid? PriorAttempt, string? PriorCommit, ImmutableArray<ArtifactFileObservation> Files);
 }
