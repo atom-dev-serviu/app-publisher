@@ -2,17 +2,19 @@ using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Profiles.Features;
+using Publisher.Work.Sources;
+using Publisher.Work.Sources.Features;
 
 namespace Publisher.Hosting;
 
 public static class CommandLine
 {
-    public static int Run(string[] args, TextWriter output, TextWriter error, string? profileDirectory = null)
+    public static int Run(string[] args, TextWriter output, TextWriter error, string? profileDirectory = null, TextReader? input = null)
     {
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | version resolve PROFILE TAG [--github-token-stdin]]");
             return 0;
         }
 
@@ -20,12 +22,45 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: profile registration only; publication is not implemented.");
+            output.WriteLine("Status: profile registration and tag resolution; publication is not implemented.");
             return 0;
         }
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}"); return 0; }
+        if (args.Length is 4 or 5 && args[0] == "version" && args[1] == "resolve")
+        {
+            if (args.Length == 5 && args[4] != "--github-token-stdin")
+                return Fail("Only --github-token-stdin is accepted for credential input.");
+            string? token = null;
+            if (args.Length == 5)
+            {
+                token = (input ?? Console.In).ReadLine();
+                if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
+                    return Fail("A nonempty GitHub token is required on stdin.");
+            }
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var runtime = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var request = from name in ProfileName.Transform(new(args[2]))
+                              from tag in PublicationTag.Transform(new(args[3]))
+                              select new ResolvePublicationTag.Request(name, tag);
+                return request.Match(Succ: req => ResolvePublicationTag.Get(req).Run(runtime).Match(
+                    Succ: r =>
+                    {
+                        output.WriteLine($"Repository: {r.Version.Repository.Value}");
+                        output.WriteLine($"Tag: {r.Version.Tag.Value}");
+                        output.WriteLine($"Tag object: {r.Version.TagObject.Value}");
+                        output.WriteLine($"Target object (not yet verified as commit): {r.Version.TargetObject.Value}");
+                        return 0;
+                    },
+                    Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Version resolution failed. Check the profile, Git availability and repository access."); }
+        }
         if (args.Length >= 2 && args[0] == "profile")
         {
             try
