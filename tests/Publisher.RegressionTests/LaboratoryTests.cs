@@ -72,15 +72,9 @@ public sealed class LaboratoryTests
         }), _ => IO.lift(() => { checkouts++; return SourceEvidence; }));
         var effect = PlanLaboratoryProfile.Get(new(Profile, Tag, Root, Success(LaboratoryPort.Transform(new(5100)))));
         Assert.Equal(0, reads);
-        Assert.True(effect.Run(new SourceOnly(algebra)).Match(Succ: _ => false, Fail: _ => true));
+        Assert.True(effect.Run(new LaboratoryPlanningAlgebra(algebra)).Match(Succ: _ => false, Fail: _ => true));
         Assert.Equal(1, reads);
         Assert.Equal(0, checkouts);
-    }
-
-    private sealed class SourceOnly(SourceDiscoveryAlgebra source) : PlanLaboratoryProfile.Algebra
-    {
-        public IO<ImmutableArray<RemoteTagObservation>> ReadTags(RepositoryReference repository) => source.ReadTags(repository);
-        public IO<VerifiedCompositionObservation> InspectTagged(ResolvedPublicationTag version) => source.InspectTagged(version);
     }
 
     [Fact]
@@ -104,6 +98,75 @@ public sealed class LaboratoryTests
         Assert.DoesNotContain(secret, output.ToString() + error.ToString());
     }
 
+    [Fact]
+    public void Disposable_IIS_provisioning_with_verified_plan()
+    {
+        if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") != "true") return;
+        Assert.True(OperatingSystem.IsWindows());
+        Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-lab-" + suffix))), Profile.Repository)));
+        var conflicting = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-conflict-" + suffix))), Profile.Repository)));
+        var root = Success(WindowsInstallDirectory.Transform(new(Path.Combine(
+            Environment.GetEnvironmentVariable("SystemDrive") + @"\", "inetpub", "applab-" + suffix))));
+        var otherRoot = Success(WindowsInstallDirectory.Transform(new(root.Value + "-conflict")));
+        var port = Success(LaboratoryPort.Transform(new(42170)));
+        var store = Directory.CreateTempSubdirectory("publisher-lab-iis-");
+        var source = new LaboratoryPlanningAlgebra(Source());
+        var plan = Success(PlanLaboratoryProfile.Get(new(profile, Tag, root, port)).Run(source)).Plan;
+        var conflict = Success(PlanLaboratoryProfile.Get(new(conflicting, Tag, otherRoot, port)).Run(source)).Plan;
+        var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
+        string RunAppCmd(params string[] args)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(appcmd) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            Assert.True(process.WaitForExit(30_000));
+            Assert.True(process.ExitCode == 0, stderr.GetAwaiter().GetResult());
+            return stdout.GetAwaiter().GetResult().Trim();
+        }
+        var existingSites = RunAppCmd("list", "site", "/text:SITE.NAME");
+        var existingPools = RunAppCmd("list", "apppool", "/text:APPPOOL.NAME");
+        try
+        {
+            Assert.False(Directory.Exists(root.Value));
+            Assert.Equal(existingSites, RunAppCmd("list", "site", "/text:SITE.NAME"));
+            var profiles = new FileProfileRegistry(store.FullName).CreateAlgebra();
+            var bindings = new FileBindingRegistry(store.FullName).CreateAlgebra(profiles);
+            var runtime = new LaboratoryAlgebra(profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision);
+            Success(BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime));
+            var observed = new IisEnvironmentInspector().Observe(plan.Bindings).Run();
+            var accepted = Success(InitialInstallationCandidate.Transform(new(plan.Composition, plan.Bindings, observed)));
+            Assert.Equal(2, accepted.Applications.Count());
+            Assert.Equal(2, bindings.List(profile.Name, DeploymentEnvironment.Staging).Run().Length);
+            Assert.All(plan.Targets, target =>
+            {
+                Assert.Equal("Stopped", RunAppCmd("list", "site", target.Binding.Application.SiteName, "/text:state"));
+                Assert.Empty(Directory.EnumerateFileSystemEntries(target.Destination.Value));
+            });
+            Assert.True(BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(BootstrapLaboratoryProfile.Get(new(conflict)).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
+            Assert.False(Directory.Exists(otherRoot.Value));
+        }
+        finally
+        {
+            foreach (var target in plan.Targets)
+            {
+                string name = target.Binding.Application.SiteName;
+                if (RunAppCmd("list", "site", "/text:SITE.NAME").Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries).Contains(name))
+                    RunAppCmd("delete", "site", name);
+                if (RunAppCmd("list", "apppool", "/text:APPPOOL.NAME").Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries).Contains(name))
+                    RunAppCmd("delete", "apppool", name);
+            }
+            if (Directory.Exists(root.Value)) Directory.Delete(root.Value, true);
+            store.Delete(true);
+        }
+        Assert.Equal(existingSites, RunAppCmd("list", "site", "/text:SITE.NAME"));
+        Assert.Equal(existingPools, RunAppCmd("list", "apppool", "/text:APPPOOL.NAME"));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -118,7 +181,7 @@ public sealed class LaboratoryTests
             if (existing) Assert.True(profiles.TryCreate(Profile).Run());
             int calls = 0;
             var composition = Source();
-            var runtime = new LaboratoryAlgebra(composition, profiles, bindings, bindings,
+            var runtime = new LaboratoryAlgebra(profiles, bindings, bindings,
                 _ => IO.lift(() =>
                 {
                     calls++;
@@ -127,7 +190,7 @@ public sealed class LaboratoryTests
                 }));
             var preview = PlanLaboratoryProfile.Get(new(Profile,
                 Tag, Root,
-                Success(LaboratoryPort.Transform(new(5100))))).Run(runtime);
+                Success(LaboratoryPort.Transform(new(5100))))).Run(new LaboratoryPlanningAlgebra(composition));
             Assert.Equal(Plan, Success(preview).Plan);
             Assert.Equal(0, calls);
             var effect = BootstrapLaboratoryProfile.Get(new(Plan));

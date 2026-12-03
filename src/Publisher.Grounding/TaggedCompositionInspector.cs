@@ -37,7 +37,7 @@ public sealed class TaggedCompositionInspector(string? token = null)
     private static OwnedCheckout AcquireCore(ResolvedPublicationTag version,
         Func<RepositoryReference, string> remote, string? token, bool allowLocal)
     {
-        var workspace = Directory.CreateTempSubdirectory("app-publisher-source-");
+        var workspace = OwnedWorkspace.Create("app-publisher-source-");
         try
         {
             string Git(string dir, params string[] args) => GitCommand.Run(dir, token, allowLocal, args);

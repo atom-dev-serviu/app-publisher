@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Collections.Immutable;
 using Publisher.Work.Preparation;
+using Publisher.Work.Laboratory;
+using Publisher.Work.Laboratory.Features;
 using Publisher.Work.Preparation.Features;
 using Publisher.Work.Profiles;
 using Publisher.Work.Sources;
@@ -61,6 +63,15 @@ public sealed class TaggedCompositionTests
             Assert.Equal(2, accepted.Sources.Count());
             Assert.Contains(accepted.Sources, x => x.Path.Value == "services/service/dependencies/shared" && x.Commit.Value == sharedCommit);
             Assert.Single(accepted.Topology.Applications);
+            var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("fixture"))), version.Repository)));
+            var source = new LaboratoryPlanningAlgebra(new SourceDiscoveryAlgebra(
+                _ => IO.lift(() => GitTagReader.ReadLocalRepository(root)),
+                resolved => IO.lift(() => TaggedCompositionInspector.InspectFixture(resolved, map))));
+            var plan = Success(PlanLaboratoryProfile.Get(new(profile, version.Tag,
+                Success(WindowsInstallDirectory.Transform(new(@"C:\inetpub\fixture-lab"))),
+                Success(LaboratoryPort.Transform(new(5100))))).Run(source)).Plan;
+            Assert.Equal(accepted, plan.Composition);
+            Assert.Equal("service-hosting", Assert.Single(plan.Targets).Application.Resource.Value);
 
             File.WriteAllText(manifest, """{"participants":{"services/service":"v0.2"}}""");
             Commit(root, "mismatch");

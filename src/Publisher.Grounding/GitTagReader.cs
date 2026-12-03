@@ -16,7 +16,7 @@ public sealed class GitTagReader(string? token = null)
 
     private static ImmutableArray<RemoteTagObservation> ReadRemote(string remote, string? token)
     {
-        var workspace = Directory.CreateTempSubdirectory("app-publisher-git-");
+        var workspace = OwnedWorkspace.Create("app-publisher-git-");
         try
         {
             return Parse(GitCommand.Run(workspace.FullName, token, !remote.StartsWith("https://", StringComparison.Ordinal),

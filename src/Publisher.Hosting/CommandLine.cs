@@ -65,11 +65,9 @@ public static class CommandLine
                     if (authenticated && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
                     // Credential lifetime is confined to source acquisition. Neither the
                     // resulting plan nor the IIS provisioning runtime contains the token.
-                    var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
-                    var result = PlanLaboratoryProfile.Get(req).Run(new LaboratoryAlgebra(
-                        source, profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision));
+                    var planned = PlanLaboratoryFromSource(req, token);
                     token = null;
-                    return result.Match(Succ: result =>
+                    return planned.Match(Succ: result =>
                     {
                         var plan = result.Plan;
                         output.WriteLine($"New local Staging laboratory profile: {plan.Profile.Name.Value}");
@@ -82,10 +80,8 @@ public static class CommandLine
                             output.WriteLine("Preview only. Temporary source checkout removed. No profile, destination files or IIS resources were created.");
                             return 0;
                         }
-                        // No source capabilities are exercised by Bootstrap; use a runtime
-                        // with unauthenticated source adapters rather than carrying the PAT.
-                        var runtime = new LaboratoryAlgebra(new SourceDiscoveryAlgebra(new GitTagReader().Read, new TaggedCompositionInspector().Inspect),
-                            profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision);
+                        // The bootstrap runtime has no source or credential capabilities.
+                        var runtime = new LaboratoryAlgebra(profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision);
                         return BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime).Match(
                             Succ: _ => { output.WriteLine("Local IIS resources and Publisher profile created. No applications deployed or started."); return 0; },
                             Fail: e => Fail(e.ToString() + " Inspect the displayed resources before retrying; partial creation is possible."));
@@ -350,6 +346,12 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
+    private static Fin<PlanLaboratoryProfile.Response> PlanLaboratoryFromSource(PlanLaboratoryProfile.Request request, string? token)
+    {
+        var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
+        return PlanLaboratoryProfile.Get(request).Run(new LaboratoryPlanningAlgebra(source));
+    }
+
     private static bool ValidSecret(string? value) =>
         !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 

@@ -7,7 +7,7 @@ internal static class GitCommand
 {
     public static string Run(string workingDirectory, string? token, bool allowLocal, params string[] arguments)
     {
-        var configDirectory = Directory.CreateTempSubdirectory("app-publisher-git-config-");
+        var configDirectory = OwnedWorkspace.Create("app-publisher-git-config-");
         try
         {
             var config = Path.Combine(configDirectory.FullName, "empty-git-config");
