@@ -167,7 +167,7 @@ public sealed class TaggedCompositionTests
             {
                 ["example/composition"] = root, ["example/service"] = service
             });
-            var builder = new DotnetArtifactBuilder(registry);
+            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
             var nameValue = Success(ProfileName.Transform(new("example")));
             var repo = Success(RepositoryReference.Transform(new("example/composition")));
             var profile = Success(Profile.Transform(new(nameValue, repo, [DeploymentEnvironment.Staging])));
@@ -241,7 +241,12 @@ public sealed class TaggedCompositionTests
                     var config = File.ReadAllText(Path.Combine(artifact, "web.config"));
                     Assert.Contains("ASPNETCORE_ENVIRONMENT", config);
                     Assert.Contains("Staging", config);
+                    Assert.Contains("\"Enabled\": null", File.ReadAllText(Path.Combine(artifact, "appsettings.Staging.json")));
+                    Assert.False(File.Exists(Path.Combine(artifact, "appsettings.Production.json")));
                 }
+                if (OperatingSystem.IsWindows() && !unhealthy &&
+                    Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") != "true")
+                    ExerciseManualFilePublication(fixture.FullName, registry, builder, prepared);
                 if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true")
                     ExerciseIisInstallation(fixture.FullName, registry, builder, prepared, unhealthy,
                         () => Success(PrepareComposition.Get(new(nameValue, Success(PublicationTag.Transform(new("v0.1"))),
@@ -258,6 +263,45 @@ public sealed class TaggedCompositionTests
                 file.Attributes &= ~FileAttributes.ReadOnly;
             fixture.Delete(recursive: true);
         }
+    }
+
+    private static void ExerciseManualFilePublication(string fixture, PreparationWorkspaceRegistry registry,
+        DotnetArtifactBuilder builder, PreparedComposition prepared)
+    {
+        // Deliberately do not provision or query IIS; the profile's site/pool
+        // names are proposed future identities only.
+        var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("manual-fixture"))),
+            prepared.Workspace.Composition.Version.Repository, [DeploymentEnvironment.Staging])));
+        var root = Success(WindowsInstallDirectory.Transform(new(Path.Combine(fixture, "manual-targets"))));
+        var layout = Success(LaboratoryProfilePlan.Transform(new(profile, prepared.Workspace.Composition, root,
+            Success(LaboratoryPort.Transform(new(42880))))));
+        foreach (var target in layout.Targets) Directory.CreateDirectory(target.Destination.Value);
+        var observed = new PhysicalDestinationInspector().Observe(layout.Bindings).Run();
+        Assert.Empty(observed.Targets);
+        Assert.Empty(observed.VirtualDirectories);
+        var plan = Success(InitialInstallationCandidate.Transform(new(layout.Composition, layout.Bindings, observed, true)));
+        var stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
+        var journalRoot = Path.Combine(fixture, "manual-journal");
+        var journal = new FilePublicationJournal(journalRoot).CreateAlgebra();
+        var runtime = new ManualFileInstallation(registry, Path.Combine(fixture, "profiles"), journalRoot).CreateAlgebra(journal);
+        var published = Success(ExecuteInitialInstallation.Get(new(stage)).Run(runtime)).Attempt;
+        Assert.True(published.FilesPublished);
+        Assert.False(published.Succeeded);
+        Assert.DoesNotContain(published.CurrentState.Events, e =>
+            e.Kind == PublicationEventKind.StartRequested || e.Kind == PublicationEventKind.HealthVerified);
+        Assert.Equal(published, Success(GetPublicationAttempt.Get(new(published.CurrentState.Id)).Run(journal)).Attempt);
+        Assert.False(Directory.Exists(prepared.Workspace.Directory.Value));
+        foreach (var target in plan.Applications)
+        {
+            var file = Path.Combine(target.Destination.Value, "appsettings.Staging.json");
+            Assert.Contains("\"Shared\": null", File.ReadAllText(file));
+            Assert.True(File.Exists(Path.Combine(target.Destination.Value, "web.config")));
+            File.WriteAllText(file, """{"Example":{"Shared":"owner-managed-fixture"}}""");
+        }
+        var occupied = new PhysicalDestinationInspector().Observe(layout.Bindings).Run();
+        Assert.True(InitialInstallationCandidate.Transform(new(layout.Composition, layout.Bindings, occupied, true)).IsFail);
+        Assert.All(plan.Applications, app => Assert.Contains("owner-managed-fixture",
+            File.ReadAllText(Path.Combine(app.Destination.Value, "appsettings.Staging.json"))));
     }
 
     private static void ExerciseIisInstallation(string fixture, PreparationWorkspaceRegistry registry,
