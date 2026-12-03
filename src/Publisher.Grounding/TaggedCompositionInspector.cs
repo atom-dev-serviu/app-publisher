@@ -20,6 +20,21 @@ public sealed class TaggedCompositionInspector(string? token = null)
 
     internal sealed record OwnedCheckout(DirectoryInfo Workspace, string SourceDirectory, VerifiedCompositionObservation Observation, string? ConfigurationJson);
 
+    public IO<VerifiedConfigurationDeclaration> ReadConfigurationDeclaration(ResolvedPublicationTag version) =>
+        IO.lift(() => ReadConfiguration(Acquire(version)));
+
+    internal static VerifiedConfigurationDeclaration ReadConfiguration(OwnedCheckout checkout)
+    {
+        try
+        {
+            if (checkout.ConfigurationJson is null)
+                throw new InvalidDataException("The verified source has no publication-configuration.json declaration.");
+            return new VerifiedConfigurationDeclaration(checkout.Observation,
+                OperationalConfigurationFile.Parse(checkout.ConfigurationJson));
+        }
+        finally { OwnedWorkspace.Delete(checkout.Workspace); }
+    }
+
     internal OwnedCheckout Acquire(ResolvedPublicationTag version) =>
         AcquireCore(version, r => $"https://github.com/{r.Value}.git", token, false);
 

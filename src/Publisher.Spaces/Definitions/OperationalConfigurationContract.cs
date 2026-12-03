@@ -1,116 +1,88 @@
-using System.Collections.Immutable;
+using System.Text;
+using System.Text.Json;
 using Publisher.Spaces.Evidence;
 using VSlices.Spaces;
 
 namespace Publisher.Spaces.Definitions;
 
-// Accepted declaration tied to the verified source, not a claim that the
-// application honors the provider or that settings have been supplied.
+// Source-owner declaration of the required environment file shapes.
+// No effective setting values, credential references or environment validation.
 public sealed record OperationalConfigurationContract : DiscreteSpace<OperationalConfigurationContract>,
     Transformable<OperationalConfigurationContract.Input, OperationalConfigurationContract>
 {
     public readonly record struct Input(VersionedComposition Composition, OperationalConfigurationDeclaration Declaration);
-    public sealed record PublicSetting(ConfigurationVariableReference Variable, string Value);
-    public sealed record EndpointSetting(ConfigurationVariableReference Variable, ApplicationResourceReference Target);
-    public sealed record Member(ApplicationResourceReference Resource, ConfigurationVariableReference Variable);
-    public sealed record ApplicationRequirements(ApplicationResourceReference Resource,
-        Seq<ConfigurationVariableReference> Required, Seq<PublicSetting> PublicValues,
-        Seq<EndpointSetting> Endpoints, Seq<ConfigurationVariableReference> SqlConnections)
-    {
-        public IEnumerable<ConfigurationVariableReference> Variables => Required
-            .Concat(PublicValues.Select(v => v.Variable)).Concat(Endpoints.Select(v => v.Variable)).Concat(SqlConnections);
-    }
-    private OperationalConfigurationContract(VersionedComposition composition, Seq<ApplicationRequirements> applications,
-        Seq<Seq<Member>> sharedValues)
+    public sealed record ApplicationTemplate(ApplicationResourceReference Resource, string Json);
+    private OperationalConfigurationContract(VersionedComposition composition, Seq<ApplicationTemplate> applications)
     {
         Composition = composition;
         Applications = applications;
-        SharedValues = sharedValues;
     }
     public VersionedComposition Composition { get; }
-    public Seq<ApplicationRequirements> Applications { get; }
-    public Seq<Seq<Member>> SharedValues { get; }
-    public int SqlConnectionCount => Applications.Sum(a => a.SqlConnections.Count());
+    public Seq<ApplicationTemplate> Applications { get; }
 
     public static Fin<OperationalConfigurationContract> Transform(Input input)
     {
-        if (input.Composition is null || input.Declaration is null || input.Declaration.Format != 1 ||
-            input.Declaration.Applications.IsDefault || input.Declaration.SharedValues.IsDefault)
-            return Error.New("Missing or unsupported source-owned operational configuration declaration.");
+        if (input.Composition is null || input.Declaration is null || input.Declaration.Format != 2 ||
+            input.Declaration.Applications.IsDefault)
+            return Error.New("A format-2 null-only operational configuration declaration is required.");
         var topology = input.Composition.Topology;
         var resources = topology.Applications.Select(a => a.Resource.Value).ToHashSet(StringComparer.Ordinal);
-        var raw = input.Declaration.Applications;
-        if (raw.Any(a => a is null) || raw.Select(a => a.Resource).Distinct(StringComparer.Ordinal).Count() != raw.Length ||
-            !resources.SetEquals(raw.Select(a => a.Resource)))
-            return Error.New("Operational configuration must cover exactly the discovered applications.");
-        var applications = new List<ApplicationRequirements>();
-        foreach (var application in topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
+        var declarations = input.Declaration.Applications;
+        if (declarations.Any(a => a is null) ||
+            declarations.Select(a => a.Resource).Distinct(StringComparer.Ordinal).Count() != declarations.Length ||
+            !resources.SetEquals(declarations.Select(a => a.Resource)))
+            return Error.New("Configuration templates must cover exactly the discovered application resources.");
+
+        var applications = new List<ApplicationTemplate>();
+        foreach (var app in topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
         {
-            var declaration = raw.Single(a => a.Resource == application.Resource.Value);
-            var accepted = BuildApplication(application, declaration, topology);
-            if (accepted.IsFail) return accepted.Match<Fin<OperationalConfigurationContract>>(
-                Succ: _ => throw new InvalidOperationException(), Fail: e => Fin.Fail<OperationalConfigurationContract>(e));
-            applications.Add(accepted.Match(Succ: a => a, Fail: e => throw new InvalidOperationException(e.ToString())));
-        }
-        var shared = new List<Seq<Member>>();
-        var seenMembers = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var group in input.Declaration.SharedValues)
-        {
-            if (group is null || group.Members.IsDefault || group.Members.Length < 2 || group.Members.Any(m => m is null))
-                return Error.New("Shared configuration requires at least two declared member variables.");
-            var members = new List<Member>();
-            foreach (var entry in group.Members)
-            {
-                var app = applications.SingleOrDefault(a => a.Resource.Value == entry.Resource);
-                var key = app?.Required.FirstOrDefault(v => v.Value.Equals(entry.Variable, StringComparison.OrdinalIgnoreCase));
-                if (app is null || key is null || !seenMembers.Add(app.Resource.Value + ":" + key.Value))
-                    return Error.New("Shared values must reference distinct required variables, once per group.");
-                members.Add(new Member(app.Resource, key));
-            }
-            shared.Add(LanguageExt.Prelude.Seq<Member>(members.OrderBy(m => m.Resource.Value, StringComparer.Ordinal)
-                .ThenBy(m => m.Variable.Value, StringComparer.Ordinal).ToArray()));
+            var settings = declarations.Single(a => a.Resource == app.Resource.Value).Settings;
+            if (settings.ValueKind != JsonValueKind.Object)
+                return Error.New("Each application must declare a JSON object for its environment settings.");
+            using var buffer = new MemoryStream();
+            using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true });
+            int count = 0;
+            if (!WriteShape(settings, writer, 0, ref count))
+                return Error.New("Configuration declarations accept only bounded JSON objects, arrays and null leaves; literal values and ambiguous keys are forbidden.");
+            writer.Flush();
+            applications.Add(new(app.Resource, Encoding.UTF8.GetString(buffer.ToArray()) + "\n"));
         }
         return new OperationalConfigurationContract(input.Composition,
-            LanguageExt.Prelude.Seq<ApplicationRequirements>(applications.ToArray()),
-            LanguageExt.Prelude.Seq<Seq<Member>>(shared.OrderBy(g => g.First().Resource.Value + ":" + g.First().Variable.Value,
-                StringComparer.Ordinal).ToArray()));
+            LanguageExt.Prelude.Seq<ApplicationTemplate>(applications.ToArray()));
     }
 
-    private static Fin<ApplicationRequirements> BuildApplication(CompositionApplication app,
-        ApplicationConfigurationDeclaration raw, CompositionTopology topology)
+    // Object order is immaterial; array order is preserved. Canonical JSON
+    // provides structural value equality without retaining mutable JsonElement.
+    private static bool WriteShape(JsonElement element, Utf8JsonWriter writer, int depth, ref int count)
     {
-        if (raw.Required.IsDefault || raw.PublicValues.IsDefault || raw.Endpoints.IsDefault || raw.SqlConnections.IsDefault ||
-            raw.PublicValues.Any(v => v is null) || raw.Endpoints.Any(v => v is null))
-            return Error.New(app.Resource.Value + ": every configuration requirement list must be explicit.");
-        var names = raw.Required.Concat(raw.PublicValues.Select(v => v.Variable)).Concat(raw.Endpoints.Select(v => v.Variable))
-            .Concat(raw.SqlConnections).ToArray();
-        if (names.Length > 128 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
-            return Error.New(app.Resource.Value + ": duplicate or excessive configuration variable requirements.");
-        var keys = new Dictionary<string, ConfigurationVariableReference>(StringComparer.Ordinal);
-        foreach (var name in names)
+        if (depth > 24 || ++count > 4096) return false;
+        switch (element.ValueKind)
         {
-            var key = ConfigurationVariableReference.Transform(new(name));
-            if (key.IsFail) return Error.New(app.Resource.Value + ": invalid variable reference.");
-            keys.Add(name, key.Match(Succ: v => v, Fail: _ => throw new InvalidOperationException()));
+            case JsonValueKind.Null:
+                writer.WriteNullValue();
+                return true;
+            case JsonValueKind.Object:
+                var properties = element.EnumerateObject().ToArray();
+                if (properties.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != properties.Length ||
+                    properties.Any(p => p.Name.Length is 0 or > 180 ||
+                        p.Name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-' or '.'))))
+                    return false;
+                writer.WriteStartObject();
+                foreach (var property in properties.OrderBy(p => p.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Name);
+                    if (!WriteShape(property.Value, writer, depth + 1, ref count)) return false;
+                }
+                writer.WriteEndObject();
+                return true;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                    if (!WriteShape(item, writer, depth + 1, ref count)) return false;
+                writer.WriteEndArray();
+                return true;
+            default:
+                return false;
         }
-        if (raw.PublicValues.Any(v => string.IsNullOrWhiteSpace(v.Value) || v.Value.Length > 300 || v.Value.Any(char.IsControl)))
-            return Error.New(app.Resource.Value + ": public values must be explicit nonempty literals.");
-        if (raw.SqlConnections.Any(v => !v.StartsWith("ConnectionStrings__", StringComparison.OrdinalIgnoreCase)) ||
-            (app.InfrastructureWaits.Any() && raw.SqlConnections.Length == 0))
-            return Error.New(app.Resource.Value + ": external SQL dependencies require declared connection-string settings.");
-        var endpoints = new List<EndpointSetting>();
-        foreach (var endpoint in raw.Endpoints)
-        {
-            var target = topology.Applications.SingleOrDefault(a => a.Resource.Value == endpoint.Target);
-            if (target is null || !app.ApplicationWaits.Any(w => w == target.Resource))
-                return Error.New(app.Resource.Value + ": endpoint target must be a declared application dependency.");
-            endpoints.Add(new EndpointSetting(keys[endpoint.Variable], target.Resource));
-        }
-        return new ApplicationRequirements(app.Resource,
-            LanguageExt.Prelude.Seq<ConfigurationVariableReference>(raw.Required.OrderBy(v => v, StringComparer.Ordinal).Select(v => keys[v]).ToArray()),
-            LanguageExt.Prelude.Seq<PublicSetting>(raw.PublicValues.OrderBy(v => v.Variable, StringComparer.Ordinal)
-                .Select(v => new PublicSetting(keys[v.Variable], v.Value)).ToArray()),
-            LanguageExt.Prelude.Seq<EndpointSetting>(endpoints.OrderBy(v => v.Variable.Value, StringComparer.Ordinal).ToArray()),
-            LanguageExt.Prelude.Seq<ConfigurationVariableReference>(raw.SqlConnections.OrderBy(v => v, StringComparer.Ordinal).Select(v => keys[v]).ToArray()));
     }
 }

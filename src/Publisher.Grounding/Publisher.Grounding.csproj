@@ -7,7 +7,6 @@
   <ItemGroup>
     <EmbeddedResource Include="ProvisionLaboratoryIis.ps1" LogicalName="Publisher.Grounding.ProvisionLaboratoryIis.ps1" />
     <EmbeddedResource Include="VerifyIsolatedIisTarget.ps1" LogicalName="Publisher.Grounding.VerifyIsolatedIisTarget.ps1" />
-    <EmbeddedResource Include="ReadPoolConfiguration.ps1" LogicalName="Publisher.Grounding.ReadPoolConfiguration.ps1" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Publisher.RegressionTests" />

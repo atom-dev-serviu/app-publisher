@@ -124,8 +124,7 @@ public sealed class TaggedCompositionTests
                       """
                     : """
                       var app = WebApplication.CreateBuilder(args).Build();
-                      app.MapGet("/healthz", () => app.Configuration["Example:Shared"] == "synthetic-configured-value"
-                          && app.Configuration["Example:Enabled"] == "true" ? Results.Ok() : Results.StatusCode(503));
+                      app.MapGet("/healthz", () => Results.Ok());
                       app.Run();
                       """);
             }
@@ -154,12 +153,11 @@ public sealed class TaggedCompositionTests
             File.WriteAllText(Path.Combine(root, "publication-tags.json"), """{"participants":{"services/service":"v0.1"}}""");
             File.WriteAllText(Path.Combine(root, "publication-configuration.json"), """
                 {
-                  "format":1,
+                  "format":2,
                   "applications":[
-                    {"resource":"app-a","required":["Example__Shared"],"publicValues":[{"variable":"Example__Enabled","value":"true"}],"endpoints":[],"sqlConnections":[]},
-                    {"resource":"app-b","required":["Example__Shared"],"publicValues":[{"variable":"Example__Enabled","value":"true"}],"endpoints":[{"variable":"Example__ServiceUrl","target":"app-a"}],"sqlConnections":[]}
-                  ],
-                  "sharedValues":[{"members":[{"resource":"app-a","variable":"Example__Shared"},{"resource":"app-b","variable":"Example__Shared"}]}]
+                    {"resource":"app-a","settings":{"Example":{"Shared":null,"Enabled":null}}},
+                    {"resource":"app-b","settings":{"Example":{"Shared":null,"Enabled":null,"ServiceUrl":null}}}
+                  ]
                 }
                 """);
             Commit(root, "composition");
@@ -256,40 +254,6 @@ public sealed class TaggedCompositionTests
             var observed = new IisEnvironmentInspector().Observe(lab.Bindings).Run();
             var plan = Success(InitialInstallationCandidate.Transform(new(lab.Composition, lab.Bindings, observed)));
             var stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
-            var config = new IisOperationalConfigurationInspector(registry);
-            Assert.True(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra()).IsFail);
-            foreach (var target in plan.Applications)
-            {
-                // Fixture-only public test values; no actual credentials in argv.
-                Query("set", "config", "-section:system.applicationHost/applicationPools",
-                    "/+[name='" + target.Pool.Value + "'].environmentVariables.[name='Example__Shared',value='synthetic-configured-value']", "/commit:apphost");
-                Query("set", "config", "-section:system.applicationHost/applicationPools",
-                    "/+[name='" + target.Pool.Value + "'].environmentVariables.[name='Example__Enabled',value='true']", "/commit:apphost");
-            }
-            var b = plan.Applications.Single(a => a.Application.Resource.Value == "app-b");
-            var a = plan.Applications.Single(a => a.Application.Resource.Value == "app-a");
-            Query("set", "config", "-section:system.applicationHost/applicationPools",
-                "/+[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__ServiceUrl',value='" + a.Binding.Address.Value + "']", "/commit:apphost");
-            var checkedConfig = Success(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra())).Configuration;
-            Query("set", "config", "-section:system.applicationHost/applicationPools",
-                "/+[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__Undeclared',value='fixture']", "/commit:apphost");
-            Assert.True(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra()).IsFail);
-            Query("set", "config", "-section:system.applicationHost/applicationPools",
-                "/-[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__Undeclared']", "/commit:apphost");
-            Assert.Equal(stage, checkedConfig.Stage);
-            Assert.DoesNotContain("synthetic-configured-value", checkedConfig.ToString());
-            // A source artifact cannot silently override the selected provider.
-            var artifact = stage.Preparation.Applications.First();
-            var webConfig = Path.Combine(artifact.Directory.Value, "web.config");
-            var originalBytes = File.ReadAllBytes(webConfig);
-            var originalConfig = File.ReadAllText(webConfig);
-            File.WriteAllText(webConfig, originalConfig.Replace("</environmentVariables>",
-                "<environmentVariable name=\"Example__Shared\" value=\"changed\" /></environmentVariables>"));
-            Assert.False(IisOperationalConfigurationInspector.NoArtifactOverrides(artifact));
-            Assert.True(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra()).IsFail);
-            File.WriteAllBytes(webConfig, originalBytes);
-            // Restore exact bytes; generated XML may have an encoding BOM.
-            Assert.True(IisOperationalConfigurationInspector.NoArtifactOverrides(artifact));
             var journal = new FilePublicationJournal(Path.Combine(fixture, "journal")).CreateAlgebra();
             PublicationAttemptId? cancelledId = null;
             var cancelJournal = new Publisher.Work.Publications.PublicationJournalAlgebra(journal.NewId, journal.Now,
@@ -303,11 +267,7 @@ public sealed class TaggedCompositionTests
             using var cancel = new CancellationTokenSource();
             var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(cancelJournal);
             var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(cancelJournal,
-                staged => IO.lift(() =>
-                {
-                    Success(CheckOperationalConfiguration.Get(new(staged)).Run(new IisOperationalConfigurationInspector(registry).CreateAlgebra()));
-                    return baseRuntime.Revalidate(staged).Run();
-                }), (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
+                baseRuntime.Revalidate, (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
                 {
                     if (target.Application.Resource == plan.Applications.Last().Application.Resource) cancel.Cancel();
                     return u;
@@ -343,13 +303,7 @@ public sealed class TaggedCompositionTests
                 }), journal.Find, journal.TryAdvance);
             var grounded = new LoopbackIisInstallation(registry, healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)
                 .CreateAlgebra(trackedJournal);
-            var runtime = new Publisher.Work.Publications.InstallationExecutionAlgebra(trackedJournal,
-                staged => IO.lift(() =>
-                {
-                    Success(CheckOperationalConfiguration.Get(new(staged)).Run(new IisOperationalConfigurationInspector(registry).CreateAlgebra()));
-                    return grounded.Revalidate(staged).Run();
-                }), grounded.Copy, grounded.Start, grounded.VerifyHealth, grounded.RecoverBeforeStartup,
-                grounded.CleanupWorkspace, grounded.CancellationRequested);
+            var runtime = grounded;
             var result = ExecuteInitialInstallation.Get(new(stage)).Run(runtime);
             if (unhealthy)
             {

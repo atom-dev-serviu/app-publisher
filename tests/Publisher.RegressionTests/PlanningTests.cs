@@ -131,51 +131,68 @@ public sealed class PlanningTests
         return Success(StagedInitialInstallation.Transform(new(plan, prepared, facts, artifacts)));
     }
 
-    private static OperationalConfigurationDeclaration ConfigurationDeclaration() => new(1,
-        [new("service-a", ["Example__Shared"], [new("ApplyMigrationsOnStartup", "true")], [], ["ConnectionStrings__Database"]),
-         new("product-b", ["Example__Shared"], [], [new("Example__ServiceUrl", "service-a")], ["ConnectionStrings__Serviu"])],
-        [new([new("service-a", "Example__Shared"), new("product-b", "Example__Shared")])]);
-
     [Fact]
-    public void Configuration_requires_complete_version_bound_declarations_and_observations()
+    public void Configuration_declaration_accepts_only_null_shapes_and_complete_application_coverage()
     {
-        Assert.True(ConfigurationVariableReference.Transform(new("Example__AllowedCallers__0")).IsSucc);
-        Assert.True(ConfigurationVariableReference.Transform(new("Example__0abc")).IsFail);
-        Assert.True(ConfigurationVariableReference.Transform(new("SQLCONNSTR_Database")).IsFail);
         var stage = JournalStage();
-        var declaration = ConfigurationDeclaration();
+        const string json = """
+            {"format":2,"applications":[
+              {"resource":"service-a","settings":{"ConnectionStrings":{"Database":null},"ApplyMigrationsOnStartup":null}},
+              {"resource":"product-b","settings":{"Example":{"AllowedCallers":[null,{"Name":null}],"Secret":null}}}
+            ]}
+            """;
+        var declaration = OperationalConfigurationFile.Parse(json);
         var contract = Success(OperationalConfigurationContract.Transform(new(stage.Plan.Composition, declaration)));
         var reordered = Success(OperationalConfigurationContract.Transform(new(stage.Plan.Composition,
             declaration with { Applications = declaration.Applications.Reverse().ToImmutableArray() })));
         Assert.Equal(contract, reordered);
         Assert.Equal(contract.GetHashCode(), reordered.GetHashCode());
-        Assert.Equal(2, contract.SqlConnectionCount);
-        foreach (var bad in new[] { declaration with { Format = 2 },
+        Assert.Contains("\"Database\": null", contract.Applications.Single(a => a.Resource.Value == "service-a").Json);
+        Assert.Contains("\"AllowedCallers\"", contract.Applications.Single(a => a.Resource.Value == "product-b").Json);
+        foreach (var bad in new[] { declaration with { Format = 1 },
             declaration with { Applications = declaration.Applications.RemoveAt(0) },
-            declaration with { Applications = declaration.Applications.SetItem(0, declaration.Applications[0] with { Required = ["Example__Shared", "example__shared"] }) },
-            declaration with { Applications = declaration.Applications.SetItem(0, declaration.Applications[0] with { Required = ["PATH"] }) },
-            declaration with { Applications = declaration.Applications.SetItem(1, declaration.Applications[1] with { Endpoints = [new("Example__ServiceUrl", "product-b")] }) },
-            declaration with { SharedValues = [new([new("service-a", "Example__Shared"), new("product-b", "Unknown")])] } })
+            declaration with { Applications = declaration.Applications.Add(declaration.Applications[0]) } })
             Assert.True(OperationalConfigurationContract.Transform(new(stage.Plan.Composition, bad)).IsFail);
+        foreach (var shape in new[] { """{"Password":"synthetic-secret"}""", """{"Enabled":true}""",
+            """{"Number":1}""", """{"A":null,"a":null}""", """{"A:B":null}""", """{"A":[null,1]}""", "null" })
+        {
+            using var parsed = System.Text.Json.JsonDocument.Parse(shape);
+            var bad = declaration with { Applications = declaration.Applications.SetItem(0,
+                declaration.Applications[0] with { Settings = parsed.RootElement.Clone() }) };
+            var result = OperationalConfigurationContract.Transform(new(stage.Plan.Composition, bad));
+            Assert.True(result.IsFail);
+            Assert.DoesNotContain("synthetic-secret", result.Match(Succ: _ => "", Fail: e => e.ToString()));
+        }
+    }
 
-        var evidence = new OperationalConfigurationObservation(stage.Preparation.Workspace.Id.Value,
-            stage.Plan.Composition.Version.TargetObject.Value, [new("service-a", true, true, true, true),
-            new("product-b", true, true, true, true)], true, 2, true);
-        Success(CheckedOperationalConfiguration.Transform(new(stage, contract, evidence)));
-        foreach (var bad in new[] { evidence with { WorkspaceId = Guid.NewGuid() }, evidence with { RootCommit = B },
-            evidence with { Applications = evidence.Applications.RemoveAt(0) }, evidence with { SharedValuesMatch = false },
-            evidence with { SqlConnectionsChecked = 1 }, evidence with { InitialSharedDatabaseVerified = false },
-            evidence with { Applications = evidence.Applications.SetItem(0, evidence.Applications[0] with { NoArtifactOverrides = false }) } })
-            Assert.True(CheckedOperationalConfiguration.Transform(new(stage, contract, bad)).IsFail);
-        int reads = 0, observes = 0;
-        var runtime = new OperationalConfigurationAlgebra(_ => IO.lift(() => { reads++; return declaration; }),
-            (_, _) => IO.lift(() => { observes++; return evidence; }));
-        var effect = CheckOperationalConfiguration.Get(new(stage));
-        Assert.Equal(0, reads);
-        Assert.Equal(0, observes);
-        Success(effect.Run(runtime));
-        Assert.Equal(1, reads);
-        Assert.Equal(1, observes);
+    [Fact]
+    public void Configuration_templates_are_profile_environment_version_scoped_and_never_overwritten()
+    {
+        var stage = JournalStage();
+        var profile = Success(Publisher.Spaces.Definitions.Profile.Transform(new(Profile,
+            stage.Plan.Composition.Version.Repository, [DeploymentEnvironment.Staging])));
+        var declaration = OperationalConfigurationFile.Parse("""
+            {"format":2,"applications":[{"resource":"service-a","settings":{"ConnectionStrings":{"Database":null}}},
+              {"resource":"product-b","settings":{"Example":{"Secret":null}}}]}
+            """);
+        var contract = Success(OperationalConfigurationContract.Transform(new(stage.Plan.Composition, declaration)));
+        var root = Directory.CreateTempSubdirectory("publisher-config-template-");
+        try
+        {
+            var profiles = new FileProfileRegistry(root.FullName).CreateAlgebra();
+            Assert.True(profiles.TryCreate(profile).Run());
+            var writer = new FileConfigurationTemplates(root.FullName);
+            Assert.ThrowsAny<Exception>(() => writer.Create(profile, DeploymentEnvironment.Production, contract).Run());
+            var path = writer.Create(profile, DeploymentEnvironment.Staging, contract).Run();
+            Assert.EndsWith(Path.Combine("Staging", stage.Plan.Composition.Version.Tag.Value), path);
+            var file = Path.Combine(path, "app-service-a", "appsettings.Staging.json");
+            Assert.Contains("\"Database\": null", File.ReadAllText(file));
+            File.WriteAllText(file, """{"ConnectionStrings":{"Database":"synthetic-owner-value"}}""");
+            Assert.ThrowsAny<Exception>(() => writer.Create(profile, DeploymentEnvironment.Staging, contract).Run());
+            Assert.Contains("synthetic-owner-value", File.ReadAllText(file));
+            Assert.False(Directory.Exists(Path.Combine(root.FullName, "profile-" + profile.Name.Value, "configuration-templates", "Production")));
+        }
+        finally { root.Delete(true); }
     }
 
     [Fact]
