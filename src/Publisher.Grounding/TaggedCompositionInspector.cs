@@ -1,0 +1,183 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using LanguageExt;
+using Publisher.Spaces.Definitions;
+using Publisher.Spaces.Evidence;
+
+namespace Publisher.Grounding;
+
+// Isolated read-only inspection of a verified source version. The entire
+// temporary checkout is owned and removed; no build or deployment occurs.
+public sealed class TaggedCompositionInspector(string? token = null)
+{
+    public IO<VerifiedCompositionObservation> Inspect(ResolvedPublicationTag version) =>
+        IO.lift(() => InspectCore(version, r => $"https://github.com/{r.Value}.git", token, false));
+
+    // Deterministic public test fixture. No production CLI accepts local remote overrides.
+    public static VerifiedCompositionObservation InspectFixture(ResolvedPublicationTag version,
+        IReadOnlyDictionary<string, string> repositories) =>
+        InspectCore(version, r => Path.GetFullPath(repositories[r.Value]), null, true);
+
+    private static VerifiedCompositionObservation InspectCore(ResolvedPublicationTag version,
+        Func<RepositoryReference, string> remote, string? token, bool allowLocal)
+    {
+        var workspace = Directory.CreateTempSubdirectory("app-publisher-source-");
+        try
+        {
+            string Git(string dir, params string[] args) => GitCommand.Run(dir, token, allowLocal, args);
+            ImmutableArray<RemoteTagObservation> Tags(RepositoryReference r) =>
+                GitTagReader.Parse(Git(workspace.FullName, "ls-remote", "--tags", "--", remote(r)));
+
+            // Recheck latest and exact direct + peeled object immediately before checkout.
+            var observed = Require(ResolvedPublicationTag.Transform(new(version.Repository, version.Tag, Tags(version.Repository))));
+            if (observed != version) throw Invalid("Composition tag moved since resolution.");
+            var root = Directory.CreateDirectory(Path.Combine(workspace.FullName, "source")).FullName;
+            Git(root, "init", "--quiet");
+            Git(root, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--",
+                remote(version.Repository), "refs/tags/" + version.Tag.Value);
+            var rootTag = Git(root, "rev-parse", "--verify", "FETCH_HEAD").Trim();
+            var rootCommit = Git(root, "rev-parse", "--verify", "FETCH_HEAD^{commit}").Trim();
+            if (rootTag != version.TagObject.Value || rootCommit != version.TargetObject.Value)
+                throw Invalid("Composition tag changed or did not resolve to the selected commit.");
+            Git(root, "checkout", "--quiet", "--detach", rootCommit);
+            if (Git(root, "rev-parse", "HEAD").Trim() != rootCommit) throw Invalid("Root checkout verification failed.");
+
+            var owner = version.Repository.Value.Split('/')[0];
+            var links = ImmutableArray.CreateBuilder<GitlinkObservation>();
+            var direct = new Dictionary<string, (RepositoryReference Repository, string Commit)>(StringComparer.Ordinal);
+            void CheckoutChildren(string parent, string prefix, int depth)
+            {
+                if (depth > 16) throw Invalid("Gitlink nesting exceeds the supported safety limit.");
+                var pins = ReadLinks(parent, Git);
+                foreach (var pin in pins)
+                {
+                    if (links.Count >= 256) throw Invalid("Gitlink count exceeds the supported safety limit.");
+                    var path = Require(RepositoryRelativePath.Transform(new(pin.Path))).Value;
+                    var fullRelative = prefix.Length == 0 ? path : prefix + "/" + path;
+                    var repository = ParseRepository(pin.Url);
+                    if (repository.Value.Split('/')[0] != owner)
+                        throw Invalid("Gitlink repository falls outside the authorized GitHub owner boundary.");
+                    var expected = Require(GitObjectReference.Transform(new(pin.Commit))).Value;
+                    var child = Path.GetFullPath(Path.Combine(parent, path.Replace('/', Path.DirectorySeparatorChar)));
+                    RequireConfined(parent, child);
+                    Directory.CreateDirectory(child);
+                    if (Directory.EnumerateFileSystemEntries(child).Any())
+                        throw Invalid("Gitlink destination is not empty.");
+                    Git(child, "init", "--quiet");
+                    Git(child, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--",
+                        remote(repository), expected);
+                    var commit = Git(child, "rev-parse", "--verify", "FETCH_HEAD^{commit}").Trim();
+                    if (commit != expected) throw Invalid("Gitlink fetch returned a different commit.");
+                    Git(child, "checkout", "--quiet", "--detach", expected);
+                    var actual = Git(child, "rev-parse", "HEAD").Trim();
+                    if (actual != expected) throw Invalid("Gitlink checkout returned a different commit.");
+                    links.Add(new GitlinkObservation(fullRelative, repository.Value, expected, actual, depth == 1));
+                    if (depth == 1 && !direct.TryAdd(path, (repository, expected))) throw Invalid("Duplicate direct gitlink.");
+                    CheckoutChildren(child, fullRelative, depth + 1);
+                }
+            }
+            CheckoutChildren(root, "", 1);
+
+            var topology = new AppHostInspector().Inspect(Require(LocalSourceDirectory.Transform(new(root)))).Run();
+            var manifestPath = Path.Combine(root, "publication-tags.json");
+            RequireConfined(root, manifestPath);
+            var manifest = ReadManifest(manifestPath);
+            var participantTags = ImmutableArray.CreateBuilder<ParticipantTagObservation>();
+            foreach (var (path, tagValue) in manifest)
+            {
+                if (!direct.TryGetValue(path, out var participant))
+                    throw Invalid("Participant tag declaration does not reference a direct gitlink.");
+                var tag = Require(GitTagReference.Transform(new(tagValue)));
+                var found = Tags(participant.Repository).Where(t => t.Name == tag.Value).ToArray();
+                if (found.Length != 1) throw Invalid("Specified participant tag is missing or ambiguous: " + path);
+                participantTags.Add(new ParticipantTagObservation(path, tag.Value, found[0].ObjectId,
+                    found[0].PeeledObjectId ?? found[0].ObjectId));
+            }
+            return new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable());
+        }
+        finally { OwnedWorkspace.Delete(workspace); }
+    }
+
+    private sealed record Link(string Path, string Url, string Commit);
+    private static IReadOnlyList<Link> ReadLinks(string directory, Func<string, string[], string> git)
+    {
+        var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in git(directory, ["ls-tree", "-r", "-z", "HEAD"]).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = entry.IndexOf('\t');
+            if (tab < 0) throw Invalid("Malformed Git tree observation.");
+            var metadata = entry[..tab].Split(' ');
+            if (metadata.Length != 3) throw Invalid("Malformed Git tree entry.");
+            if (metadata[0] == "160000")
+            {
+                if (metadata[1] != "commit" || !pins.TryAdd(entry[(tab + 1)..], metadata[2]))
+                    throw Invalid("Invalid gitlink tree entry.");
+            }
+        }
+        var config = Path.Combine(directory, ".gitmodules");
+        if (!File.Exists(config))
+            return pins.Count == 0 ? [] : throw Invalid("Gitlinks lack .gitmodules declarations.");
+        RequireConfined(directory, config);
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in git(directory, ["config", "--no-includes", "--null", "--file", config, "--list"]).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var separator = entry.IndexOf('\n');
+            if (separator < 0 || !fields.TryAdd(entry[..separator], entry[(separator + 1)..]))
+                throw Invalid("Ambiguous .gitmodules configuration.");
+        }
+        var result = new List<Link>();
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in fields.Where(k => k.Key.StartsWith("submodule.", StringComparison.Ordinal) && k.Key.EndsWith(".path", StringComparison.Ordinal)))
+        {
+            var key = field.Key[..^5];
+            if (!seen.Add(field.Value) || !pins.TryGetValue(field.Value, out var commit) ||
+                !fields.TryGetValue(key + ".url", out var url))
+                throw Invalid("Gitlink and .gitmodules declarations disagree.");
+            result.Add(new Link(field.Value, url, commit));
+        }
+        if (result.Count != pins.Count) throw Invalid("Gitlink declarations are incomplete.");
+        return result.OrderBy(x => x.Path, StringComparer.Ordinal).ToArray();
+    }
+
+    private static RepositoryReference ParseRepository(string url)
+    {
+        const string prefix = "https://github.com/";
+        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw Invalid("Only explicit GitHub HTTPS gitlink sources are supported.");
+        var value = url[prefix.Length..];
+        if (value.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) value = value[..^4];
+        return Require(RepositoryReference.Transform(new(value)));
+    }
+
+    private static Dictionary<string, string> ReadManifest(string path)
+    {
+        if (!File.Exists(path)) throw Invalid("Missing versioned publication-tags.json participant tag declarations.");
+        using var json = JsonDocument.Parse(File.ReadAllText(path));
+        var properties = json.RootElement.EnumerateObject().ToArray();
+        if (properties.Length != 1 || properties[0].Name != "participants" || properties[0].Value.ValueKind != JsonValueKind.Object)
+            throw Invalid("Invalid participant tag manifest.");
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in properties[0].Value.EnumerateObject())
+        {
+            var key = Require(RepositoryRelativePath.Transform(new(item.Name))).Value;
+            if (item.Value.ValueKind != JsonValueKind.String || !result.TryAdd(key, item.Value.GetString()!))
+                throw Invalid("Invalid or duplicate participant tag declaration.");
+        }
+        return result;
+    }
+
+    private static T Require<T>(Fin<T> result) => result.Match(Succ: v => v, Fail: e => throw Invalid(e.ToString()));
+    private static InvalidDataException Invalid(string message) => new(message);
+    private static void RequireConfined(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw Invalid("Source path escapes its checkout.");
+        var current = root;
+        foreach (var segment in relative.Split(Path.DirectorySeparatorChar))
+        {
+            current = Path.Combine(current, segment);
+            if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw Invalid("Linked source paths are unsupported.");
+        }
+    }
+}

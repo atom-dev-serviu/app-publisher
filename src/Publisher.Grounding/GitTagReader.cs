@@ -1,6 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
-using System.Text;
 using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Spaces.Evidence;
@@ -21,54 +19,10 @@ public sealed class GitTagReader(string? token = null)
         var workspace = Directory.CreateTempSubdirectory("app-publisher-git-");
         try
         {
-            var config = Path.Combine(workspace.FullName, "empty-git-config");
-            File.WriteAllText(config, "");
-            var start = new ProcessStartInfo("git")
-            {
-                WorkingDirectory = workspace.FullName,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            foreach (var arg in new[] { "ls-remote", "--tags", "--", remote }) start.ArgumentList.Add(arg);
-            // Do not inherit Git config/credential helpers, tracing or repository context.
-            foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
-                start.Environment.Remove(key);
-            start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
-            start.Environment["GIT_CONFIG_GLOBAL"] = config;
-            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
-            start.Environment["GCM_INTERACTIVE"] = "Never";
-            start.Environment["GIT_CONFIG_COUNT"] = token is null ? "2" : "3";
-            start.Environment["GIT_CONFIG_KEY_0"] = "credential.helper";
-            start.Environment["GIT_CONFIG_VALUE_0"] = "";
-            start.Environment["GIT_CONFIG_KEY_1"] = "http.followRedirects";
-            start.Environment["GIT_CONFIG_VALUE_1"] = "false";
-            if (token is not null)
-            {
-                if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
-                    throw new InvalidOperationException("Invalid GitHub credential input.");
-                start.Environment["GIT_CONFIG_KEY_2"] = "http.https://github.com/.extraHeader";
-                start.Environment["GIT_CONFIG_VALUE_2"] = "Authorization: Basic " +
-                    Convert.ToBase64String(Encoding.UTF8.GetBytes("x-access-token:" + token));
-            }
-
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start Git.");
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(60_000))
-            {
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit();
-                throw new TimeoutException("Git tag resolution timed out.");
-            }
-            // Never pass stderr (or process environment) to the operator: authenticated
-            // transports and helpers can include credentials in diagnostic text.
-            _ = stderr.GetAwaiter().GetResult();
-            if (process.ExitCode != 0) throw new InvalidOperationException($"Git tag resolution failed (exit {process.ExitCode}). Check repository access, credentials and connectivity.");
-            return Parse(stdout.GetAwaiter().GetResult());
+            return Parse(GitCommand.Run(workspace.FullName, token, !remote.StartsWith("https://", StringComparison.Ordinal),
+                "ls-remote", "--tags", "--", remote));
         }
-        finally { workspace.Delete(recursive: true); }
+        finally { OwnedWorkspace.Delete(workspace); }
     }
 
     public static ImmutableArray<RemoteTagObservation> Parse(string output)

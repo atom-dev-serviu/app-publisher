@@ -11,7 +11,7 @@ public sealed class FileBindingRegistry(string root)
 {
     public BindingAlgebra CreateAlgebra(GetProfile.Algebra profiles) => new(profiles, TryBind, List);
     private string DirectoryFor(ProfileName profile, DeploymentEnvironment environment) =>
-        Path.Combine(Path.GetFullPath(root), "bindings", profile.Value, environment.Value);
+        Path.Combine(Path.GetFullPath(root), "bindings", "profile-" + profile.Value, environment.Value);
 
     private IO<bool> TryBind(DeploymentBinding binding) => IO.lift(() =>
     {
