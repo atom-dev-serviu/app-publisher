@@ -194,7 +194,9 @@ public sealed class TaggedCompositionTests
                     Assert.Contains("Staging", config);
                 }
                 if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") == "true")
-                    ExerciseIisInstallation(fixture.FullName, registry, builder, prepared, unhealthy);
+                    ExerciseIisInstallation(fixture.FullName, registry, builder, prepared, unhealthy,
+                        () => Success(PrepareComposition.Get(new(nameValue, Success(PublicationTag.Transform(new("v0.1"))),
+                            DeploymentEnvironment.Staging)).Run(runtime)).Preparation);
             }
             registry.DeleteOwnedWorkspaces();
             Assert.False(Directory.Exists(workspace));
@@ -210,7 +212,7 @@ public sealed class TaggedCompositionTests
     }
 
     private static void ExerciseIisInstallation(string fixture, PreparationWorkspaceRegistry registry,
-        DotnetArtifactBuilder builder, PreparedComposition prepared, bool unhealthy)
+        DotnetArtifactBuilder builder, PreparedComposition prepared, bool unhealthy, Func<PreparedComposition> prepareFresh)
     {
         Assert.True(OperatingSystem.IsWindows());
         Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
@@ -239,7 +241,7 @@ public sealed class TaggedCompositionTests
             var stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
             var journal = new FilePublicationJournal(Path.Combine(fixture, "journal")).CreateAlgebra();
             // First, prove recovery on actual file copies with a cancellation
-            // before the first startup. Reuse the still-owned prepared workspace.
+            // before the first startup. The failed workspace remains diagnostic evidence.
             using var cancel = new CancellationTokenSource();
             var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(journal);
             var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(journal,
@@ -257,7 +259,14 @@ public sealed class TaggedCompositionTests
                 Assert.Equal("Stopped", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));
             });
 
-            // A fresh execution must be admissible after verified recovery.
+            // A new publication gets a newly acquired and built workspace.
+            var priorWorkspace = prepared.Workspace;
+            prepared = prepareFresh();
+            Assert.NotEqual(priorWorkspace.Id, prepared.Workspace.Id);
+            Assert.NotEqual(priorWorkspace.Directory, prepared.Workspace.Directory);
+            observed = new IisEnvironmentInspector().Observe(lab.Bindings).Run();
+            plan = Success(InitialInstallationCandidate.Transform(new(lab.Composition, lab.Bindings, observed)));
+            stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
             PublicationAttemptId? attemptId = null;
             var trackedJournal = new Publisher.Work.Publications.PublicationJournalAlgebra(journal.NewId, journal.Now,
                 attempt => journal.TryCreate(attempt).Map(written =>
@@ -289,6 +298,7 @@ public sealed class TaggedCompositionTests
             Assert.True(installed.Succeeded);
             Assert.Equal(installed, Success(GetPublicationAttempt.Get(new(installed.CurrentState.Id)).Run(journal)).Attempt);
             Assert.False(Directory.Exists(prepared.Workspace.Directory.Value));
+            Assert.True(Directory.Exists(priorWorkspace.Directory.Value));
             Assert.All(lab.Targets, target =>
             {
                 Assert.Equal("Started", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));

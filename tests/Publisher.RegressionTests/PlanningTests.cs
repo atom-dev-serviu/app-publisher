@@ -117,7 +117,7 @@ public sealed class PlanningTests
         var facts = Observe();
         var plan = Success(InitialInstallationCandidate.Transform(new(c, bindings, facts)));
         var workspace = Success(PreparationWorkspace.Transform(new(Version(), new SourceWorkspaceObservation(
-            Guid.NewGuid(), Path.GetFullPath(Path.Combine(Path.GetTempPath(), "journal-fixture")), CompositionEvidence()))));
+            Guid.NewGuid(), Path.GetFullPath(Path.Combine(Path.GetTempPath(), "journal-fixture-" + Guid.NewGuid().ToString("N"))), CompositionEvidence()))));
         var hash = new string('a', 64);
         var artifacts = c.Topology.Applications.Select(a => new ArtifactObservation(a.Resource.Value,
             Path.Combine(workspace.Directory.Value, "artifacts", a.Resource.Value), "Staging",
@@ -228,7 +228,8 @@ public sealed class PlanningTests
         try
         {
             var runtime = new FilePublicationJournal(Path.Combine(directory.FullName, "journal")).CreateAlgebra();
-            var first = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime)).Attempt;
+            var priorStage = JournalStage();
+            var first = Success(OpenPublicationAttempt.Get(new(priorStage)).Run(runtime)).Attempt;
             var id = first.CurrentState.Id;
             Assert.True(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
             var failed = Success(RecordPublicationEvent.Get(new(id, PublicationEventKind.FailedBeforeStartup,
@@ -239,6 +240,7 @@ public sealed class PlanningTests
             Assert.True(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
             Success(RecordPublicationEvent.Get(new(id, PublicationEventKind.RecoveryVerified,
                 Option<ApplicationResourceReference>.None)).Run(runtime));
+            Assert.True(OpenPublicationAttempt.Get(new(priorStage)).Run(runtime).IsFail);
             var next = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime)).Attempt;
             Assert.NotEqual(id, next.CurrentState.Id);
             Assert.Empty(next.CurrentState.Events);

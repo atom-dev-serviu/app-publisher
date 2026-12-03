@@ -23,6 +23,12 @@ public sealed record InitialAttemptAdmission : DiscreteSpace<InitialAttemptAdmis
         if (input.PriorAttempts.Any(a => !a.Succeeded && !a.RecoveryVerified))
             return Error.New("An incomplete or unresolved publication attempt exists. Reconcile it before opening another.");
 
+        var workspace = candidate.Manifest.Preparation.Workspace;
+        if (input.PriorAttempts.Any(a =>
+            a.CurrentState.Manifest.Preparation.Workspace.Id == workspace.Id ||
+            a.CurrentState.Manifest.Preparation.Workspace.Directory.Value.Equals(workspace.Directory.Value, StringComparison.OrdinalIgnoreCase)))
+            return Error.New("A new publication requires a fresh preparation workspace; prior attempts cannot be replayed.");
+
         var bindings = candidate.Manifest.Bindings;
         foreach (var installed in input.PriorAttempts.Where(a => a.Succeeded).Select(a => a.CurrentState.Manifest.Bindings))
         {
