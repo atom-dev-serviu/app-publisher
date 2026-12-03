@@ -22,7 +22,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO SOURCE NEW_ROOT FIRST_PORT [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -36,9 +36,14 @@ public static class CommandLine
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}"); return 0; }
-        if (args.Length is 7 or 8 && args[0] == "lab" && args[1] == "bootstrap")
+        if (args.Length >= 7 && args[0] == "lab" && args[1] == "bootstrap")
         {
-            if (args.Length == 8 && args[7] != "--apply") return Fail("Only --apply is accepted after the first port.");
+            var flags = args.Skip(7).ToArray();
+            if (flags.Any(f => f is not ("--apply" or "--github-token-stdin")) ||
+                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
+                return Fail("Only --apply and --github-token-stdin are accepted, each at most once.");
+            bool apply = flags.Contains("--apply");
+            bool authenticated = flags.Contains("--github-token-stdin");
             if (!int.TryParse(args[6], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port))
                 return Fail("First port must be a decimal integer.");
             try
@@ -47,35 +52,47 @@ public static class CommandLine
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
-                var composition = new CompositionAlgebra(new AppHostInspector().Inspect);
-                var runtime = new LaboratoryAlgebra(composition, profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision);
                 var request = from name in ProfileName.Transform(new(args[2]))
                               from repository in RepositoryReference.Transform(new(args[3]))
                               from profile in Profile.Transform(new(name, repository))
-                              from source in LocalSourceDirectory.Transform(new(Path.GetFullPath(args[4])))
+                              from tag in PublicationTag.Transform(new(args[4]))
                               from destination in WindowsInstallDirectory.Transform(new(args[5]))
                               from first in LaboratoryPort.Transform(new(port))
-                              select new PlanLaboratoryProfile.Request(profile, source, destination, first);
-                return request.Match(Succ: req => PlanLaboratoryProfile.Get(req).Run(runtime).Match(
-                    Succ: result =>
+                              select new PlanLaboratoryProfile.Request(profile, tag, destination, first);
+                return request.Match(Succ: req =>
+                {
+                    string? token = authenticated ? ReadSecret(input) : null;
+                    if (authenticated && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+                    // Credential lifetime is confined to source acquisition. Neither the
+                    // resulting plan nor the IIS provisioning runtime contains the token.
+                    var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
+                    var result = PlanLaboratoryProfile.Get(req).Run(new LaboratoryAlgebra(
+                        source, profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision));
+                    token = null;
+                    return result.Match(Succ: result =>
                     {
                         var plan = result.Plan;
                         output.WriteLine($"New local Staging laboratory profile: {plan.Profile.Name.Value}");
+                        output.WriteLine($"Verified source: {plan.Composition.Version.Repository.Value} {plan.Composition.Version.Tag.Value} {plan.Composition.Version.TargetObject.Value}");
                         output.WriteLine("New root: " + plan.Root.Value);
                         foreach (var target in plan.Targets)
                             output.WriteLine($"{target.Application.Resource.Value}\t{target.Binding.Application.SiteName}\t{target.Destination.Value}\t{target.Binding.Address.Value}");
-                        if (args.Length == 7)
+                        if (!apply)
                         {
-                            output.WriteLine("Preview only. IIS availability and profile conflicts are checked on --apply. No files, profiles or IIS resources were created.");
+                            output.WriteLine("Preview only. Temporary source checkout removed. No profile, destination files or IIS resources were created.");
                             return 0;
                         }
+                        // No source capabilities are exercised by Bootstrap; use a runtime
+                        // with unauthenticated source adapters rather than carrying the PAT.
+                        var runtime = new LaboratoryAlgebra(new SourceDiscoveryAlgebra(new GitTagReader().Read, new TaggedCompositionInspector().Inspect),
+                            profiles, bindings, bindings, new LaboratoryIisProvisioner().Provision);
                         return BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime).Match(
                             Succ: _ => { output.WriteLine("Local IIS resources and Publisher profile created. No applications deployed or started."); return 0; },
                             Fail: e => Fail(e.ToString() + " Inspect the displayed resources before retrying; partial creation is possible."));
-                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+                    }, Fail: _ => Fail("Source inspection failed. Check the selected tag, GitHub access and participant declarations."));
+                }, Fail: e => Fail(e.ToString()));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-            { return Fail("Laboratory bootstrap failed: " + ex.Message); }
+            catch (Exception) { return Fail("Laboratory bootstrap failed. Check source access, local prerequisites and the displayed plan; inspect partial resources before retrying."); }
         }
         if (args is ["composition", "inspect", var directory])
         {
@@ -100,8 +117,8 @@ public static class CommandLine
         {
             if (args.Length == 5 && args[4] != "--github-token-stdin")
                 return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? (input ?? Console.In).ReadLine() : null;
-            if (args.Length == 5 && (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace)))
+            string? token = args.Length == 5 ? ReadSecret(input) : null;
+            if (args.Length == 5 && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
             try
             {
@@ -134,8 +151,8 @@ public static class CommandLine
         {
             if (args.Length == 5 && args[4] != "--github-token-stdin")
                 return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? (input ?? Console.In).ReadLine() : null;
-            if (args.Length == 5 && (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace)))
+            string? token = args.Length == 5 ? ReadSecret(input) : null;
+            if (args.Length == 5 && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
             try
             {
@@ -167,8 +184,8 @@ public static class CommandLine
         {
             if (args.Length == 5 && args[4] != "--github-token-stdin")
                 return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? (input ?? Console.In).ReadLine() : null;
-            if (args.Length == 5 && (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace)))
+            string? token = args.Length == 5 ? ReadSecret(input) : null;
+            if (args.Length == 5 && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
             try
             {
@@ -201,8 +218,8 @@ public static class CommandLine
         {
             if (args.Length == 5 && args[4] != "--github-token-stdin")
                 return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? (input ?? Console.In).ReadLine() : null;
-            if (args.Length == 5 && (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace)))
+            string? token = args.Length == 5 ? ReadSecret(input) : null;
+            if (args.Length == 5 && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
             try
             {
@@ -237,8 +254,8 @@ public static class CommandLine
             string? token = null;
             if (args.Length == 5)
             {
-                token = (input ?? Console.In).ReadLine();
-                if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
+                token = ReadSecret(input);
+                if (!ValidSecret(token))
                     return Fail("A nonempty GitHub token is required on stdin.");
             }
             try
@@ -333,4 +350,35 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
+    private static bool ValidSecret(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
+
+    // A caller may pipe the secret, or an operator may type it without terminal echo.
+    // Never accept a credential as a literal command-line argument.
+    private static string? ReadSecret(TextReader? input)
+    {
+        if (input is not null || Console.IsInputRedirected) return (input ?? Console.In).ReadLine();
+        Console.Error.Write("GitHub token (hidden): ");
+        var characters = new List<char>();
+        try
+        {
+            while (true)
+            {
+                var key = Console.ReadKey(intercept: true);
+                if (key.Key == ConsoleKey.Enter) return new string(characters.ToArray());
+                if (key.Key == ConsoleKey.Escape) return null;
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    if (characters.Count > 0) characters.RemoveAt(characters.Count - 1);
+                }
+                else if (!char.IsControl(key.KeyChar)) characters.Add(key.KeyChar);
+            }
+        }
+        finally
+        {
+            for (int n = 0; n < characters.Count; n++) characters[n] = '\0';
+            Console.Error.WriteLine();
+        }
+    }
+
 }

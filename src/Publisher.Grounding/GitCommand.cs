@@ -13,6 +13,7 @@ internal static class GitCommand
             var config = Path.Combine(configDirectory.FullName, "empty-git-config");
             File.WriteAllText(config, "");
             var hooks = Directory.CreateDirectory(Path.Combine(configDirectory.FullName, "hooks"));
+            var template = Directory.CreateDirectory(Path.Combine(configDirectory.FullName, "template"));
             var start = new ProcessStartInfo("git")
             {
                 WorkingDirectory = workingDirectory, UseShellExecute = false,
@@ -22,6 +23,8 @@ internal static class GitCommand
             foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
                 start.Environment.Remove(key);
             start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            start.Environment["GIT_TEMPLATE_DIR"] = template.FullName;
+            start.Environment.Remove("SSLKEYLOGFILE");
             start.Environment["GIT_CONFIG_GLOBAL"] = config;
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
             start.Environment["GCM_INTERACTIVE"] = "Never";
@@ -29,12 +32,16 @@ internal static class GitCommand
                 ("credential.helper", ""), ("http.followRedirects", "false"),
                 ("core.hooksPath", hooks.FullName), ("protocol.allow", "never"), ("protocol.https.allow", "always"),
                 ("protocol.file.allow", allowLocal ? "always" : "never"),
-                ("fetch.recurseSubmodules", "false"), ("submodule.recurse", "false")
+                ("fetch.recurseSubmodules", "false"), ("submodule.recurse", "false"),
+                ("http.sslVerify", "true"), ("http.proxySSLVerify", "true")
             };
-            if (token is not null)
+            // Local init/checkout/config/rev-parse commands never receive the PAT.
+            if (token is not null && arguments[0] is "fetch" or "ls-remote")
             {
                 if (allowLocal || string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
                     throw new InvalidOperationException("Invalid Git credential context.");
+                if (!arguments.Any(a => a.StartsWith("https://github.com/", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Authenticated Git operation has no allowed GitHub remote.");
                 settings.Add(("http.https://github.com/.extraHeader",
                     "Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("x-access-token:" + token))));
             }

@@ -3,7 +3,7 @@ using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
 using Publisher.Spaces.Evidence;
-using Publisher.Work.Compositions;
+using Publisher.Work.Sources;
 using Publisher.Work.Laboratory;
 using Publisher.Work.Laboratory.Features;
 using Publisher.Work.Profiles;
@@ -18,9 +18,17 @@ public sealed class LaboratoryTests
     private static AppHostObservation Observation => new([
         new("product-b", "products/b/B.Hosting.csproj", "/healthz", ["service-a"], []),
         new("service-a", "services/a/A.Hosting.csproj", "/readyz", [], [])]);
-    private static CompositionTopology Topology => Success(CompositionTopology.Transform(new(Observation)));
+    private static readonly string Sha = new('a', 40);
+    private static PublicationTag Tag => Success(PublicationTag.Transform(new("v0.1")));
+    private static VerifiedCompositionObservation SourceEvidence => new(Sha, Sha, Observation,
+        [new("services/a", "example/a", Sha, Sha, true), new("products/b", "example/b", Sha, Sha, true)],
+        [new("services/a", "v0.1", Sha, Sha), new("products/b", "v0.1", Sha, Sha)]);
+    private static VersionedComposition Composition => Success(VersionedComposition.Transform(new(
+        Success(ResolvedPublicationTag.Transform(new(Profile.Repository, Tag, [new("v0.1", Sha, null)]))), SourceEvidence)));
+    private static SourceDiscoveryAlgebra Source() => new(_ => IO.lift(() => ImmutableArray.Create(new RemoteTagObservation("v0.1", Sha, null))),
+        _ => IO.lift(() => SourceEvidence));
     private static WindowsInstallDirectory Root => Success(WindowsInstallDirectory.Transform(new(@"C:\inetpub\app-publisher-demo")));
-    private static LaboratoryProfilePlan Plan => Success(LaboratoryProfilePlan.Transform(new(Profile, Topology, Root,
+    private static LaboratoryProfilePlan Plan => Success(LaboratoryProfilePlan.Transform(new(Profile, Composition, Root,
         Success(LaboratoryPort.Transform(new(5100))))));
 
     [Fact]
@@ -45,11 +53,55 @@ public sealed class LaboratoryTests
     public void Rejects_port_overflow_and_reserved_root()
     {
         Assert.True(LaboratoryPort.Transform(new(80)).Match(Succ: _ => false, Fail: _ => true));
-        Assert.True(LaboratoryProfilePlan.Transform(new(Profile, Topology, Root,
+        Assert.True(LaboratoryProfilePlan.Transform(new(Profile, Composition, Root,
             Success(LaboratoryPort.Transform(new(65535))))).Match(Succ: _ => false, Fail: _ => true));
         var reserved = Success(WindowsInstallDirectory.Transform(new(@"C:\inetpub\NUL")));
-        Assert.True(LaboratoryProfilePlan.Transform(new(Profile, Topology, reserved,
+        Assert.True(LaboratoryProfilePlan.Transform(new(Profile, Composition, reserved,
             Success(LaboratoryPort.Transform(new(5100))))).Match(Succ: _ => false, Fail: _ => true));
+    }
+
+    [Fact]
+    public void Source_resolution_precedes_creation_and_rejects_stale_version()
+    {
+        int reads = 0, checkouts = 0;
+        var algebra = new SourceDiscoveryAlgebra(repository => IO.lift(() =>
+        {
+            Assert.Equal(Profile.Repository, repository);
+            reads++;
+            return ImmutableArray.Create(new RemoteTagObservation("v0.1", Sha, null), new RemoteTagObservation("v0.2", Sha, null));
+        }), _ => IO.lift(() => { checkouts++; return SourceEvidence; }));
+        var effect = PlanLaboratoryProfile.Get(new(Profile, Tag, Root, Success(LaboratoryPort.Transform(new(5100)))));
+        Assert.Equal(0, reads);
+        Assert.True(effect.Run(new SourceOnly(algebra)).Match(Succ: _ => false, Fail: _ => true));
+        Assert.Equal(1, reads);
+        Assert.Equal(0, checkouts);
+    }
+
+    private sealed class SourceOnly(SourceDiscoveryAlgebra source) : PlanLaboratoryProfile.Algebra
+    {
+        public IO<ImmutableArray<RemoteTagObservation>> ReadTags(RepositoryReference repository) => source.ReadTags(repository);
+        public IO<VerifiedCompositionObservation> InspectTagged(ResolvedPublicationTag version) => source.InspectTagged(version);
+    }
+
+    [Fact]
+    public void Wrong_repository_cannot_generate_a_profile()
+    {
+        var other = Success(Profile.Transform(new(Profile.Name, Success(RepositoryReference.Transform(new("example/other"))))));
+        Assert.True(LaboratoryProfilePlan.Transform(new(other, Composition, Root, Success(LaboratoryPort.Transform(new(5100)))))
+            .Match(Succ: _ => false, Fail: _ => true));
+    }
+
+    [Fact]
+    public void Legacy_local_source_path_and_literal_token_argument_are_rejected()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        const string secret = "synthetic-secret-not-a-real-token";
+        Assert.Equal(2, Publisher.Hosting.CommandLine.Run(["lab", "bootstrap", "demo", "example/composition",
+            @"C:\source", Root.Value, "5100"], output, error));
+        Assert.Equal(2, Publisher.Hosting.CommandLine.Run(["lab", "bootstrap", "demo", "example/composition",
+            "v0.1", Root.Value, "5100", secret], output, error));
+        Assert.DoesNotContain(secret, output.ToString() + error.ToString());
     }
 
     [Theory]
@@ -65,7 +117,7 @@ public sealed class LaboratoryTests
             var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
             if (existing) Assert.True(profiles.TryCreate(Profile).Run());
             int calls = 0;
-            var composition = new CompositionAlgebra(_ => IO.lift(() => Observation));
+            var composition = Source();
             var runtime = new LaboratoryAlgebra(composition, profiles, bindings, bindings,
                 _ => IO.lift(() =>
                 {
@@ -74,7 +126,7 @@ public sealed class LaboratoryTests
                     return LanguageExt.Prelude.unit;
                 }));
             var preview = PlanLaboratoryProfile.Get(new(Profile,
-                Success(LocalSourceDirectory.Transform(new(Path.GetFullPath(root)))), Root,
+                Tag, Root,
                 Success(LaboratoryPort.Transform(new(5100))))).Run(runtime);
             Assert.Equal(Plan, Success(preview).Plan);
             Assert.Equal(0, calls);

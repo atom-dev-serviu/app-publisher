@@ -24,4 +24,4 @@ jobs:
       - name: Verify synthetic empty IIS laboratory
         if: runner.os == 'Windows'
         shell: powershell
-        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -PublisherDll artifacts/publisher/app-publisher.dll
+        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests

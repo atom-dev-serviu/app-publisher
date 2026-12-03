@@ -3,17 +3,18 @@ using VSlices.Spaces;
 
 namespace Publisher.Spaces.Definitions;
 
-// A new, local, Staging-only IIS layout derived from an observed topology.
+// A new, local, Staging-only IIS layout derived from a verified tagged source.
 // It does not authorize deployment or claim that any resource already exists.
 public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan>,
     Transformable<LaboratoryProfilePlan.Input, LaboratoryProfilePlan>
 {
-    public readonly record struct Input(Profile Profile, CompositionTopology Topology,
+    public readonly record struct Input(Profile Profile, VersionedComposition Composition,
         WindowsInstallDirectory Root, LaboratoryPort FirstPort);
 
     private LaboratoryProfilePlan(Input input, Seq<PlannedApplication> targets, DeploymentBindingSet bindings)
     {
         Profile = input.Profile;
+        Composition = input.Composition;
         Root = input.Root;
         FirstPort = input.FirstPort;
         Targets = targets;
@@ -21,6 +22,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
     }
 
     public Profile Profile { get; }
+    public VersionedComposition Composition { get; }
     public WindowsInstallDirectory Root { get; }
     public LaboratoryPort FirstPort { get; }
     public Seq<PlannedApplication> Targets { get; }
@@ -28,17 +30,19 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
 
     public static Fin<LaboratoryProfilePlan> Transform(Input input)
     {
-        if (input.Profile is null || input.Topology is null || input.Root is null || input.FirstPort is null)
-            return Error.New("Laboratory profile, topology, new root and first port are required.");
+        if (input.Profile is null || input.Composition is null || input.Root is null || input.FirstPort is null)
+            return Error.New("Laboratory profile, verified Composition, new root and first port are required.");
+        if (input.Profile.Repository != input.Composition.Version.Repository)
+            return Error.New("Laboratory profile and verified source refer to different repositories.");
         if (input.Root.Value[3..].Split('\\').Any(p => p.Any(c => c is '~' or '[' or ']' or '`') || IsDeviceName(p)))
             return Error.New("Laboratory root must not use Windows device names, short-path aliases or wildcard syntax.");
-        if ((long)input.FirstPort.Value + input.Topology.Applications.Count() - 1 > 65535)
+        if ((long)input.FirstPort.Value + input.Composition.Topology.Applications.Count() - 1 > 65535)
             return Error.New("The consecutive laboratory ports exceed 65535.");
 
         var targets = new List<PlannedApplication>();
         var errors = new List<string>();
         int port = input.FirstPort.Value;
-        foreach (var application in input.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
+        foreach (var application in input.Composition.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
         {
             string name = $"AppPublisher-Lab-{input.Profile.Name.Value}-{application.Resource.Value}";
             if (name.Length > 64)
@@ -61,7 +65,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
         }
         if (errors.Count != 0) return Error.New(string.Join(Environment.NewLine, errors));
 
-        return DeploymentBindingSet.Transform(new(input.Profile.Name, DeploymentEnvironment.Staging, input.Topology,
+        return DeploymentBindingSet.Transform(new(input.Profile.Name, DeploymentEnvironment.Staging, input.Composition.Topology,
             targets.Select(t => t.Binding).ToImmutableArray())).Map(bindings =>
                 new LaboratoryProfilePlan(input, LanguageExt.Prelude.Seq<PlannedApplication>(targets.ToArray()), bindings));
     }
