@@ -38,8 +38,7 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
         from opened in OpenPublicationAttempt.Get(new(request.Stage)).RunIO(alg)
         // One deferred boundary handles errors across multiple effects. Journal
         // write failures deliberately bypass automatic recovery.
-        from outcome in IO.lift(() => Execute(request.Stage, opened.Attempt, alg))
-        from result in outcome
+        from result in IO.lift(() => Execute(request.Stage, opened.Attempt, alg))
         select result;
 
     private static Fin<Response> Execute(StagedInitialInstallation stage, PublicationAttempt attempt, Algebra alg)
