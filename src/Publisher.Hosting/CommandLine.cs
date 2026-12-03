@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | publication diff list | publication diff status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | prepare-diff PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -46,6 +46,56 @@ public static class CommandLine
         string JournalDirectory() => profileDirectory is null
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "journal")
             : Path.Combine(profileDirectory, "journal");
+        // The differential journal is intentionally separate from the
+        // initial-only listing, which fails closed on an unresolved diff.
+        if (args is ["publication", "diff", "list"])
+        {
+            try
+            {
+                var records = new FileDifferentialPublicationJournal(JournalDirectory()).List().Run();
+                if (records.IsEmpty) output.WriteLine("No recorded differential publication attempts.");
+                foreach (var record in records)
+                {
+                    var state = record.CurrentState;
+                    var last = state.Events.LastOrDefault()?.Kind.Value ?? "Opened";
+                    output.WriteLine($"{state.Id.Value:D}\t{state.OpenedAt:O}\t{state.Manifest.Bindings.Profile.Value}\t{state.Manifest.Bindings.Environment.Value}\t{last}\t{(record.RecoveryVerified ? "Recovered" : record.Succeeded ? "Recorded success; reconciliation required" : "Unresolved: intervention or recovery required")}");
+                }
+                return 0;
+            }
+            catch (Exception) { return Fail("Differential journal unavailable or invalid; do not assume an empty publication history."); }
+        }
+        if (args is ["publication", "diff", "status", var rawDiffId])
+        {
+            if (!Guid.TryParse(rawDiffId, out var parsedId))
+                return Fail("Invalid differential attempt identity.");
+            try
+            {
+                var id = PublicationAttemptId.Transform(new(parsedId)).Match(
+                    Succ: value => value, Fail: _ => throw new InvalidOperationException("Invalid attempt identity."));
+                var found = new FileDifferentialPublicationJournal(JournalDirectory()).CreateAlgebra().Find(id).Run();
+                return found.Match(
+                    Some: record =>
+                    {
+                        var state = record.CurrentState;
+                        var manifest = state.Manifest;
+                        output.WriteLine($"Differential attempt: {state.Id.Value:D}; phase: {state.Events.LastOrDefault()?.Kind.Value ?? "Opened"}");
+                        output.WriteLine($"Source: {manifest.Objective.Version.Repository.Value} {manifest.Objective.Version.Tag.Value}; commit: {manifest.Objective.Version.TargetObject.Value}");
+                        output.WriteLine($"Profile: {manifest.Bindings.Profile.Value}; environment: {manifest.Bindings.Environment.Value}");
+                        foreach (var target in manifest.Targets)
+                            output.WriteLine($"{target.Application.Resource.Value}\t{target.Operation.Value}\t{target.RequiredCommit}\t{target.Identity.Destination}");
+                        foreach (var entry in state.Events)
+                            output.WriteLine($"{entry.ObservedAt:O}\t{entry.Kind.Value}\t{entry.Resource.Match(Some: r => r.Value, None: () => "-")}");
+                        output.WriteLine(record.RecoveryVerified
+                            ? "Bounded recovery recorded; verify the actual target state independently."
+                            : record.Succeeded
+                                ? "Historical success recorded. Differential planner integration is not implemented: reconcile before further publishing."
+                                : "Unresolved attempt. Do not retry, delete installed files or change SQL without reconciliation.");
+                        return 0;
+                    },
+                    None: () => Fail("Differential attempt not found."));
+            }
+            catch (Exception) { return Fail("Differential journal is invalid or unavailable; no state was inferred."); }
+        }
         if (args is ["publication", "list"])
         {
             return ListPublicationAttempts.Get(new()).Run(new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra()).Match(
@@ -412,6 +462,108 @@ public static class CommandLine
                     }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
             }
             catch (Exception) { return Fail("Preparation failed. Check the source, SDK and NuGet configuration."); }
+        }
+        if (args.Length >= 4 && args[0] == "prepare-diff")
+        {
+            var flags = args.Skip(4).ToArray();
+            if (flags.Length > 1 || flags.Any(f => f != "--github-token-stdin"))
+                return Fail("Differential preparation accepts only --github-token-stdin; no --apply, IIS absolution or deployment.");
+            string? token = flags.Length == 1 ? ReadSecret(input) : null;
+            if (flags.Length == 1 && !ValidSecret(token))
+                return Fail("A nonempty GitHub token is required on stdin.");
+            PreparationWorkspaceRegistry? registry = null;
+            bool retained = false;
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var journal = new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra();
+                var planning = new DifferentialPlanningAlgebra(inspect, bindings, journal,
+                    new IisEnvironmentInspector().Observe, new InstalledApplicationInspector().Observe);
+                registry = new PreparationWorkspaceRegistry(token);
+                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+                var preparation = new PreparationAlgebra(sources, registry.Acquire,
+                    builder.Restore, builder.Build, builder.Publish);
+                var runtime = new DifferentialStagingAlgebra(planning, preparation, builder.ObserveArtifacts);
+                var request = from profile in ProfileName.Transform(new(args[1]))
+                              from tag in PublicationTag.Transform(new(args[2]))
+                              from env in DeploymentEnvironment.Transform(new(args[3]))
+                              select new StageDifferentialPreparation.Request(profile, tag, env);
+                return request.Match(Succ: req => StageDifferentialPreparation.Get(req).Run(runtime).Match(
+                    Succ: result =>
+                    {
+                        var staged = result.Stage;
+                        var outputArtifacts = staged.Preparation;
+                        output.WriteLine($"Differential stage: {outputArtifacts.Scope.Candidate.Bindings.Profile.Value} {outputArtifacts.Scope.Candidate.Objective.Version.Tag.Value}");
+                        foreach (var selected in outputArtifacts.Scope.Candidate.Decisions)
+                            output.WriteLine($"{selected.Application.Resource.Value}\t{selected.Operation.Value}");
+                        output.WriteLine("Owned diagnostic workspace: " + outputArtifacts.Workspace.Directory.Value);
+                        foreach (var artifact in outputArtifacts.Applications)
+                            output.WriteLine($"Prepared: {artifact.Application.Resource.Value}\t{artifact.Directory.Value}\t{artifact.Manifest.Files.Count()} files");
+                        output.WriteLine("Changed artifacts re-observed and all previously conserved applications checked again.");
+                        output.WriteLine("No IIS files, services, configuration, SQL or journal were modified. This is not deployment authorization.");
+                        retained = true;
+                        return 0;
+                    }, Fail: _ => Fail("Differential preparation was rejected. Verify live installations, source, journal, selected build and re-observation.")),
+                    Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception)
+            {
+                return Fail("Differential preparation failed. Verify the profile, Git sources, Windows/IIS observations and SDK.");
+            }
+            finally
+            {
+                if (!retained && registry is not null)
+                {
+                    // Clean only workspaces acquired in this invocation, never IIS or
+                    // an operator's installation. Diagnostic artifacts are retained
+                    // only after successful full differential revalidation.
+                    try { registry.DeleteOwnedWorkspaces(); }
+                    catch (Exception) { /* Fail closed; leave forensic workspace. */ }
+                }
+            }
+        }
+        if (args.Length is 4 or 5 && args[0] == "plan-diff")
+        {
+            if (args.Length == 5 && args[4] != "--github-token-stdin")
+                return Fail("Differential planning accepts only --github-token-stdin. No --apply or IIS absolution.");
+            string? token = args.Length == 5 ? ReadSecret(input) : null;
+            if (args.Length == 5 && !ValidSecret(token))
+                return Fail("A nonempty GitHub token is required on stdin.");
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var journal = new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra();
+                var runtime = new DifferentialPlanningAlgebra(inspect, bindings, journal,
+                    new IisEnvironmentInspector().Observe, new InstalledApplicationInspector().Observe);
+                var request = from p in ProfileName.Transform(new(args[1]))
+                              from tag in PublicationTag.Transform(new(args[2]))
+                              from env in DeploymentEnvironment.Transform(new(args[3]))
+                              select new PlanDifferentialPublication.Request(p, tag, env);
+                return request.Match(Succ: req => PlanDifferentialPublication.Get(req).Run(runtime).Match(
+                    Succ: response =>
+                    {
+                        var plan = response.Plan;
+                        output.WriteLine($"Differential candidate: {plan.Bindings.Profile.Value} {plan.Objective.Version.Tag.Value} {plan.Bindings.Environment.Value}");
+                        foreach (var decision in plan.Decisions)
+                            output.WriteLine($"{decision.Application.Resource.Value}\t{decision.Operation.Value}\t{decision.Explanation}");
+                        output.WriteLine("Read-only observation. No preparation, publishing, restart, configuration or SQL change was performed.");
+                        if (plan.HasBlocks)
+                            return Fail("Differential candidate is blocked. No publication is authorized.");
+                        return 0;
+                    }, Fail: _ => Fail("Differential planning could not verify the source, journal, installed files or live health.")),
+                    Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Differential observation failed. Verify profile, Git source, protected journal, IIS and local permissions."); }
         }
         if (args.Length >= 4 && args[0] == "plan")
         {
