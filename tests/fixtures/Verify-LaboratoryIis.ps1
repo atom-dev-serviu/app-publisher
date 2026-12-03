@@ -10,6 +10,26 @@ if ($missing.Count -ne 0) {
     $result = Install-WindowsFeature -Name $missing -IncludeManagementTools
     if (-not $result.Success -or $result.RestartNeeded -eq 'Yes') { throw 'IIS prerequisites unavailable.' }
 }
+# The runner is disposable; never install the Hosting Bundle in Publisher itself.
+# Pin the official 10.0.15 release and its published SHA-512.
+$dotnet = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+$module = Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
+$runtimes = if (Test-Path -LiteralPath $dotnet) { & $dotnet --list-runtimes } else { @() }
+if (-not (Test-Path -LiteralPath $module) -or -not ($runtimes -match '^Microsoft.AspNetCore.App 10\.') -or
+    -not ($runtimes -match '^Microsoft.NETCore.App 10\.')) {
+    $installer = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-10.0.15-win.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/10.0.15/dotnet-hosting-10.0.15-win.exe' -OutFile $installer
+    if ((Get-FileHash -Algorithm SHA512 -LiteralPath $installer).Hash -ne '48dd82516cae1296fe8e6e6c0fbeb4a00033951966373bc1e8309ecd1e02f9f344db701dadb2344568d7ae86ef968439a4708fef5df3cf742d207cf585b5bf5e') {
+        throw 'Hosting Bundle SHA-512 mismatch.'
+    }
+    if ((Get-AuthenticodeSignature -FilePath $installer).Status -ne 'Valid') {
+        throw 'Hosting Bundle signature is not valid.'
+    }
+    $process = Start-Process -FilePath $installer -ArgumentList '/quiet','/norestart','OPT_NO_X86=1' -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "Hosting Bundle installation failed: $($process.ExitCode)" }
+    Remove-Item -LiteralPath $installer
+    Stop-Service WAS -Force
+}
 Start-Service WAS
 Start-Service W3SVC
 $env:APP_PUBLISHER_TEST_IIS = 'true'

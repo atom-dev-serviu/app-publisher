@@ -6,6 +6,7 @@ using Publisher.Work.Laboratory.Features;
 using Publisher.Work.Preparation.Features;
 using Publisher.Work.Profiles;
 using Publisher.Work.Sources;
+using Publisher.Work.Publications.Features;
 using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
@@ -184,6 +185,8 @@ public sealed class TaggedCompositionTests
                     Assert.Contains("ASPNETCORE_ENVIRONMENT", config);
                     Assert.Contains("Staging", config);
                 }
+                if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") == "true")
+                    ExerciseIisInstallation(fixture.FullName, registry, builder, prepared);
             }
             registry.DeleteOwnedWorkspaces();
             Assert.False(Directory.Exists(workspace));
@@ -196,6 +199,95 @@ public sealed class TaggedCompositionTests
                 file.Attributes &= ~FileAttributes.ReadOnly;
             fixture.Delete(recursive: true);
         }
+    }
+
+    private static void ExerciseIisInstallation(string fixture, PreparationWorkspaceRegistry registry,
+        DotnetArtifactBuilder builder, PreparedComposition prepared)
+    {
+        Assert.True(OperatingSystem.IsWindows());
+        Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-exec-" + suffix))),
+            prepared.Workspace.Composition.Version.Repository, [DeploymentEnvironment.Staging])));
+        var root = Success(WindowsInstallDirectory.Transform(new(Path.Combine(
+            Environment.GetEnvironmentVariable("SystemDrive") + @"\", "inetpub", "app-exec-" + suffix))));
+        var lab = Success(LaboratoryProfilePlan.Transform(new(profile, prepared.Workspace.Composition, root,
+            Success(LaboratoryPort.Transform(new(42280))))));
+        var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
+        string Query(params string[] args) => IisEnvironmentInspector.Run(appcmd, args).Trim();
+        var existingSites = Query("list", "site", "/text:SITE.NAME");
+        var existingPools = Query("list", "apppool", "/text:APPPOOL.NAME");
+        try
+        {
+            new LaboratoryIisProvisioner().Provision(lab).Run();
+            // No published files yet; fixture resources only.
+            foreach (var target in lab.Targets)
+            {
+                if (Query("list", "apppool", target.Pool.Value, "/text:state") == "Started")
+                    Query("stop", "apppool", "/apppool.name:" + target.Pool.Value);
+            }
+            var observed = new IisEnvironmentInspector().Observe(lab.Bindings).Run();
+            var plan = Success(InitialInstallationCandidate.Transform(new(lab.Composition, lab.Bindings, observed)));
+            var stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
+            var journal = new FilePublicationJournal(Path.Combine(fixture, "journal")).CreateAlgebra();
+            // First, prove recovery on actual file copies with a cancellation
+            // before the first startup. Reuse the still-owned prepared workspace.
+            using var cancel = new CancellationTokenSource();
+            var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(journal);
+            var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(journal,
+                baseRuntime.Revalidate, (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
+                {
+                    if (target.Application.Resource == plan.Applications.Last().Application.Resource) cancel.Cancel();
+                    return u;
+                }), baseRuntime.Start, baseRuntime.VerifyHealth, baseRuntime.RecoverBeforeStartup,
+                baseRuntime.CleanupWorkspace, baseRuntime.CancellationRequested);
+            var cancelled = ExecuteInitialInstallation.Get(new(stage)).Run(cancelling);
+            Assert.True(cancelled.IsFail, cancelled.Match(Succ: _ => "", Fail: e => e.ToString()));
+            Assert.All(lab.Targets, target =>
+            {
+                Assert.Empty(Directory.EnumerateFileSystemEntries(target.Destination.Value));
+                Assert.Equal("Stopped", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));
+            });
+
+            // A fresh execution must be admissible after verified recovery.
+            var runtime = new LoopbackIisInstallation(registry).CreateAlgebra(journal);
+            var result = ExecuteInitialInstallation.Get(new(stage)).Run(runtime);
+            var installed = Success(result).Attempt;
+            Assert.True(installed.Succeeded);
+            Assert.Equal(installed, Success(GetPublicationAttempt.Get(new(installed.CurrentState.Id)).Run(journal)).Attempt);
+            Assert.False(Directory.Exists(prepared.Workspace.Directory.Value));
+            Assert.All(lab.Targets, target =>
+            {
+                Assert.Equal("Started", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));
+                Assert.True(File.Exists(Path.Combine(target.Destination.Value, "web.config")));
+            });
+        }
+        finally
+        {
+            // Disposable test teardown only; not a production recovery mechanism.
+            foreach (var target in lab.Targets)
+            {
+                var name = target.Binding.Application.SiteName;
+                if (IisEnvironmentInspector.Lines(Query("list", "site", "/text:SITE.NAME")).Contains(name))
+                {
+                    if (Query("list", "site", name, "/text:state") == "Started") Query("stop", "site", "/site.name:" + name);
+                    Query("delete", "site", name);
+                }
+                if (IisEnvironmentInspector.Lines(Query("list", "apppool", "/text:APPPOOL.NAME")).Contains(name))
+                {
+                    if (Query("list", "apppool", name, "/text:state") == "Started") Query("stop", "apppool", "/apppool.name:" + name);
+                    Query("delete", "apppool", name);
+                }
+            }
+            // IIS worker shutdown can lag the stop command on a disposable runner.
+            for (int attempt = 0; Directory.Exists(root.Value) && attempt < 20; attempt++)
+            {
+                try { Directory.Delete(root.Value, true); }
+                catch (IOException) when (attempt < 19) { Thread.Sleep(500); }
+            }
+        }
+        Assert.Equal(existingSites, Query("list", "site", "/text:SITE.NAME"));
+        Assert.Equal(existingPools, Query("list", "apppool", "/text:APPPOOL.NAME"));
     }
 
     private static ResolvedPublicationTag Resolve(string root, string tag) =>
