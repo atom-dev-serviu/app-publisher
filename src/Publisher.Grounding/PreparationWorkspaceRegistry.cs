@@ -11,7 +11,8 @@ public sealed class PreparationWorkspaceRegistry
     private readonly Func<ResolvedPublicationTag, TaggedCompositionInspector.OwnedCheckout> acquire;
     private readonly Dictionary<Guid, TaggedCompositionInspector.OwnedCheckout> owned = new();
 
-    public PreparationWorkspaceRegistry(string? token = null) : this(new TaggedCompositionInspector(token).Acquire) { }
+    public PreparationWorkspaceRegistry(string? token = null, bool useGitCredentialManager = false) :
+        this(new TaggedCompositionInspector(token, useGitCredentialManager).Acquire) { }
     private PreparationWorkspaceRegistry(Func<ResolvedPublicationTag, TaggedCompositionInspector.OwnedCheckout> acquire) =>
         this.acquire = acquire;
 

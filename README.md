@@ -24,23 +24,23 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 |---|---|
 | `scope` | Reports the first-cut boundary. |
 | `profile create NAME OWNER/REPO ENV [ENV]` | Registers a repository profile with at least one explicitly selected environment. |
-| `profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply]` | Generates complete environment-specific bindings from verified source, defaults and explicit overrides; preview unless applied. No IIS changes. |
+| `profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply]` | Generates complete environment-specific bindings from verified source, defaults and explicit overrides; preview unless applied. No IIS changes. |
 | `profile get NAME` / `profile list` | Reads registered profiles. |
 | `profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL` | Records an authorized IIS application, URL, physical destination and pool in the selected environment. |
 | `profile bindings NAME ENV` | Reads configured associations. |
 | `version resolve PROFILE TAG` | Resolves the selected latest eligible Composition tag. |
 | `composition inspect DIRECTORY` | Inspects supported AppHost declarations from a local directory; no revision verification. |
 | `composition inspect-tag PROFILE TAG` | Verifies the tagged source, participant tags, recursive gitlinks and topology. |
-| `host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
-| `configuration generate PROFILE TAG ENV [--github-token-stdin]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
+| `host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
+| `configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
 | `publication list` | Lists local recorded attempts, including unresolved operations; no mutation or liveness claim. |
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
-| `plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
-| `prepare PROFILE TAG ENV [--github-token-stdin] [--nuget-credentials-stdin SOURCE]...` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
-| `stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] [--nuget-credentials-stdin SOURCE]...` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
-| `publish PROFILE TAG ENV --apply [--github-token-stdin] [--nuget-credentials-stdin SOURCE]...` | Coordinated initial local loopback IIS installation, after interactive owner configuration confirmation. |
-| `publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin] [--nuget-credentials-stdin SOURCE]...` | First file publication to authorized empty directories with null-only appsettings; no IIS operations or health certification. |
-| `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
+| `plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
+| `prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
+| `stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] [--nuget-credentials-stdin SOURCE]...` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
+| `publish PROFILE TAG ENV --apply [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | Coordinated initial local loopback IIS installation, after interactive owner configuration confirmation. |
+| `publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | First file publication to authorized empty directories with null-only appsettings; no IIS operations or health certification. |
+| `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
 ENV is explicitly `Staging` or `Production`. `plan` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
 
@@ -119,6 +119,17 @@ See [04D](docs/development/increments/04d-iis-status-absolution.md). Strict host
 `app-publisher publication list` discovers recorded attempts without an ID. `publication status ATTEMPT_ID` reports the recorded source, targets, workspace and transition history, with explicit warnings after configuration handoff or possible startup. Both commands are read-only; an unresolved record blocks new attempts in the local store. No automatic resume, journal deletion, manual recovery certification or assertion that a process is no longer running. See [07B](docs/development/increments/07b-interrupted-attempt-diagnostics.md).
 
 For an application requiring HTTPS in Staging, prepare an existing trusted localhost server certificate in LocalMachine/My (with private key and SAN) under operator authority. The optional laboratory bootstrap flag `--https-certificate-thumbprint=THUMBPRINT` selects local HTTPS instead of HTTP using that public certificate reference. Publisher never creates certificates or modifies certificate trust. Health connects to the exact IPv4 loopback interface with normal TLS validation. See [06C](docs/development/increments/06c-local-https.md).
+
+## Explicit GitHub authentication via Git Credential Manager
+
+Windows operators whose existing `git clone` succeeds using Git Credential Manager can opt into that same cached GitHub login using `--github-gcm`. The switch is accepted by all verified-source commands (`lab bootstrap`, `composition inspect-tag`, `version resolve`, `profile generate`, `configuration generate`, `host check`, `plan`, `prepare`, `stage` and `publish`). It is mutually exclusive with `--github-token-stdin`. The default remains an isolated Git operation with no credential helper.
+
+```powershell
+.\app-publisher.exe composition inspect-tag landing-diagnostic v1.0.0.0-preview.1 --github-gcm
+.\app-publisher.exe lab bootstrap landing-lab atom-dev-serviu/landing-composition v1.0.0.0-preview.1 C:\inetpub\landing-lab 45100 --github-gcm
+```
+
+Only an explicitly selected Git Credential Manager helper is enabled under Git's otherwise isolated configuration; `GCM_INTERACTIVE=Never` prevents sign-in prompts. Credentials must already be cached for the user running Publisher, including when the process is elevated. Publisher never reads or persists the GCM token, and does not fall back to it when `--github-token-stdin` is specified. Git HTTPS URL, recursive gitlink owner, pinned commit, tag and topology checks are unchanged. NuGet feed authentication remains independent (`--nuget-credentials-stdin SOURCE`). Git failure details are classified without ever echoing raw stderr (which can contain secrets).
 
 ## Ephemeral target NuGet authentication
 

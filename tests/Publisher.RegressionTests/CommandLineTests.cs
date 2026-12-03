@@ -107,4 +107,52 @@ public sealed class CommandLineTests
         Assert.Empty(output.ToString());
         Assert.Contains("No publication was performed", error.ToString());
     }
+    [Theory]
+    [InlineData("lab")]
+    [InlineData("profile")]
+    [InlineData("host")]
+    [InlineData("plan")]
+    [InlineData("prepare")]
+    [InlineData("stage")]
+    [InlineData("publish")]
+    public void Contradictory_GitHub_auth_modes_fail_before_reading_stdin(string command)
+    {
+        var args = command switch
+        {
+            "lab" => new[] { "lab", "bootstrap", "fixture", "example/composition", "v0.1", @"C:\inetpub\fixture", "45100" },
+            "profile" => new[] { "profile", "generate", "fixture", "example/composition", "v0.1", "unused.json" },
+            "host" => new[] { "host", "check", "fixture", "v0.1", "Staging" },
+            "plan" => new[] { "plan", "fixture", "v0.1", "Staging" },
+            "prepare" => new[] { "prepare", "fixture", "v0.1", "Staging" },
+            "stage" => new[] { "stage", "fixture", "v0.1", "Staging" },
+            "publish" => new[] { "publish", "fixture", "v0.1", "Staging", "--absolve-iis-status", "--apply" },
+            _ => throw new InvalidOperationException()
+        };
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("unused-secret");
+        var invocation = args.Concat(["--github-token-stdin", "--github-gcm"]).ToArray();
+        Assert.Equal(2, CommandLine.Run(invocation, output, error, input: input));
+        Assert.Equal("unused-secret", input.ReadLine());
+        Assert.Contains("--github-gcm", error.ToString());
+        Assert.DoesNotContain("unused-secret", output.ToString() + error.ToString());
+    }
+
+    [Fact]
+    public void Gcm_flag_is_recognized_without_reading_a_token()
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-auth-cli-");
+        try
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("unused-secret");
+            Assert.Equal(2, CommandLine.Run(["version", "resolve", "unknown", "v0.1", "--github-gcm"],
+                output, error, profileDirectory: root.FullName, input: input));
+            Assert.Equal("unused-secret", input.ReadLine());
+            Assert.DoesNotContain("Unsupported command", error.ToString());
+            Assert.DoesNotContain("unused-secret", error.ToString());
+        }
+        finally { root.Delete(recursive: true); }
+    }
 }
