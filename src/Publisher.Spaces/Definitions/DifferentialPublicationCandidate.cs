@@ -153,10 +153,11 @@ public sealed record DifferentialPublicationCandidate : DiscreteSpace<Differenti
             var observed = input.Observed.Where(o => o.Resource == resource.Value).ToArray();
             if (target[0].DirectoryEmpty || observed.Length != 1 ||
                 !observed[0].Healthy || !observed[0].OperationalConfigurationPresent ||
+                observed[0].UnexpectedEntriesPresent ||
                 !IntegrityMatches(latest.Artifact.Manifest, input.Bindings.Environment, observed[0].ManagedFiles))
             {
                 accepted.Add(Decide(DifferentialOperationKind.Block,
-                    "Recorded artifact integrity, operational configuration or live health is unverified.", oldId, oldCommit));
+                    "Recorded artifact integrity, filesystem entries, operational configuration or live health is unverified.", oldId, oldCommit));
                 continue;
             }
             if (latest.Revision.Tag.Value == required.Tag.Value &&
