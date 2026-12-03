@@ -74,6 +74,12 @@ See [host diagnostics](docs/development/increments/04b-host-and-sql-prerequisite
 
 No manual source checkout or configured GitHub login is required. See [local laboratory bootstrap](docs/development/increments/01c-local-laboratory-bootstrap.md) for preview/apply usage and prerequisites. This is optional and restricted to new local Staging resources, not provisioning in SERVIU.
 
+### Laboratory IIS site and pool names
+
+For newly bootstrapped laboratories, IIS site and application pool names use `PROFILE-RESOURCE` (for example `landing-lab-accounts-hosting`), without an `AppPublisher-Lab-` prefix. The strict 64-character limit, unique names, empty-root requirement, fixed loopback addresses, dedicated pools and the other IIS provisioning safety checks remain in effect.
+
+**Existing laboratories are not renamed or migrated by this change.** Their persisted profile bindings still point to the previously created IIS sites/pools. Do not rename those IIS resources manually while they are bound: preflight and publish require exact agreement between IIS and the profile. To adopt new names, use a separately authorized fresh laboratory profile/root/ports or design an explicit audited rename/migration operation, with a backup and rollback plan.
+
 ### Source convention (provisional)
 
 The Composition tag must be the latest eligible tag: `vMAJOR.MINOR.REVISION.PATCH` with optional `-CONTEXT.NUMBER`. Numeric segments and context numbers are nonnegative Int32 values without leading zeros. Legacy two/three-part stable tags remain accepted, with missing components zero for precedence; equivalent distinct latest spellings are ambiguous. At equal numeric core, stable supersedes contextual versions, numbers order within the same context, and preview < beta < rc is the provisional recognized sequence. Other distinct contexts at equal core are incomparable and an ambiguous latest selection fails. The newest numeric core wins regardless of context. No environment-specific release policy is introduced. A participant may intentionally be on an earlier tag than its own latest. The explicit application-owning participant tag map is read from a versioned `publication-tags.json` at the Composition root:

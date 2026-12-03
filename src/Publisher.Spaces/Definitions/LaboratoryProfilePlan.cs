@@ -48,7 +48,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
         int port = input.FirstPort.Value;
         foreach (var application in input.Composition.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
         {
-            string name = $"AppPublisher-Lab-{input.Profile.Name.Value}-{application.Resource.Value}";
+            string name = $"{input.Profile.Name.Value}-{application.Resource.Value}";
             if (name.Length > 64)
             {
                 errors.Add(application.Resource.Value + ": generated IIS name exceeds the laboratory limit of 64 characters.");

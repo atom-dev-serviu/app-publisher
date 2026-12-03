@@ -47,6 +47,7 @@ public sealed class LaboratoryTests
             Assert.Equal(t.Destination, t.Binding.Destination);
             Assert.Equal(t.Pool, t.Binding.Pool);
             Assert.Equal(t.Binding.Application.SiteName, t.Pool.Value);
+            Assert.Equal($"demo-{t.Application.Resource.Value}", t.Binding.Application.SiteName);
         });
         Assert.Equal(plan, Plan);
         Assert.Equal(plan.GetHashCode(), Plan.GetHashCode());
