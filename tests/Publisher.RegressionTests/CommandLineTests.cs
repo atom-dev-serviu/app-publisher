@@ -142,15 +142,17 @@ public sealed class CommandLineTests
     public void Gcm_flag_is_recognized_without_reading_a_token()
     {
         var root = Directory.CreateTempSubdirectory("publisher-auth-cli-");
-        try\n        {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        using var input = new StringReader("unused-secret");
-        Assert.Equal(2, CommandLine.Run(["version", "resolve", "unknown", "v0.1", "--github-gcm"],
-            output, error, profileDirectory: root.FullName, input: input));
-        Assert.Equal("unused-secret", input.ReadLine());
-        Assert.DoesNotContain("Unsupported command", error.ToString());
-        Assert.DoesNotContain("unused-secret", error.ToString());
+        try
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("unused-secret");
+            Assert.Equal(2, CommandLine.Run(["version", "resolve", "unknown", "v0.1", "--github-gcm"],
+                output, error, profileDirectory: root.FullName, input: input));
+            Assert.Equal("unused-secret", input.ReadLine());
+            Assert.DoesNotContain("Unsupported command", error.ToString());
+            Assert.DoesNotContain("unused-secret", error.ToString());
+        }
+        finally { root.Delete(recursive: true); }
     }
-
 }
