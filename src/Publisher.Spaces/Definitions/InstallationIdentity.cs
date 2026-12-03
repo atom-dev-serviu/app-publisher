@@ -43,7 +43,7 @@ public sealed record InstallationIdentity : DiscreteSpace<InstallationIdentity>,
     {
         if (input.Composition is null || input.Application is null || input.Binding is null ||
             input.Application.Resource != input.Binding.Resource ||
-            !input.Composition.Topology.Applications.Contains(input.Application))
+            !input.Composition.Topology.Applications.Any(a => a == input.Application))
             return Error.New("An installation identity needs a versioned application and its exact authorized binding.");
 
         var sources = input.Composition.Participants
