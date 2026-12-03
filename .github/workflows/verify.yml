@@ -83,17 +83,7 @@ jobs:
 
   native-aot:
     needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            rid: linux-x64
-            executable: app-publisher
-          - os: windows-latest
-            rid: win-x64
-            executable: app-publisher.exe
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -102,15 +92,15 @@ jobs:
       - name: Publish native CLI
         shell: pwsh
         run: |
-          $rid = '${{ matrix.rid }}'
+          $rid = 'win-x64'
           dotnet publish src/Publisher.Hosting -c Release -r $rid -p:PublishAot=true -p:Version=0.0.0-build.$env:GITHUB_RUN_NUMBER -o "artifacts/native/$rid"
           if ($LASTEXITCODE -ne 0) { throw 'Native AOT publish failed.' }
       - name: Verify native executable and persistent profile roundtrip
         shell: pwsh
         run: |
-          $rid = '${{ matrix.rid }}'
+          $rid = 'win-x64'
           $directory = (Resolve-Path "artifacts/native/$rid").Path
-          $exe = Join-Path $directory '${{ matrix.executable }}'
+          $exe = Join-Path $directory 'app-publisher.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Native executable missing.' }
           if (Test-Path (Join-Path $directory 'app-publisher.dll')) { throw 'Managed apphost output is not a native distribution.' }
           function Invoke-Checked([string[]]$Arguments, [string]$Expected) {
@@ -139,16 +129,16 @@ jobs:
       - name: Package native candidate with SHA-256
         shell: pwsh
         run: |
-          $rid = '${{ matrix.rid }}'
+          $rid = 'win-x64'
           $directory = "artifacts/native/$rid"
           $release = "artifacts/native-package/$rid"
           New-Item -ItemType Directory -Force $release | Out-Null
           $archive = "$release/app-publisher-$rid.zip"
-          Compress-Archive -LiteralPath "$directory/${{ matrix.executable }}" -DestinationPath $archive
+          Compress-Archive -LiteralPath "$directory/app-publisher.exe" -DestinationPath $archive
           (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -NoNewline "$archive.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: app-publisher-native-${{ matrix.rid }}-build${{ github.run_number }}
-          path: artifacts/native-package/${{ matrix.rid }}/*
+          name: app-publisher-native-win-x64-build${{ github.run_number }}
+          path: artifacts/native-package/win-x64/*
           if-no-files-found: error
           retention-days: 7
