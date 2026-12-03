@@ -78,15 +78,24 @@ public sealed class DifferentialPlanningTests
     private static string Site(string resource) => "synthetic-" + resource;
     private static string Pool(string resource) => "pool-" + resource;
     private static string Destination(string resource) => @"C:\PublisherFixture\" + resource;
+    private static int Port(string resource) => resource switch
+    {
+        "identities-hosting" => 28001,
+        "accounts-hosting" => 28002,
+        "folders-hosting" => 28003,
+        "landing-hosting" => 28004,
+        "account-management-hosting" => 28005,
+        _ => throw new InvalidOperationException("Unexpected fixture resource.")
+    };
 
     private static DeploymentBindingSet Bindings(VersionedComposition composition, string profileName)
     {
         var profile = Require(ProfileName.Transform(new(profileName)));
-        var bindings = composition.Topology.Applications.Select((a, i) =>
+        var bindings = composition.Topology.Applications.Select(a =>
             Require(DeploymentBinding.Transform(new(profile, DeploymentEnvironment.Staging,
                 a.Resource,
                 Require(IisApplicationReference.Transform(new(Site(a.Resource.Value), "/"))),
-                Require(ApplicationBaseAddress.Transform(new("http://127.0.0.1:" + (28000 + i) + "/"))),
+                Require(ApplicationBaseAddress.Transform(new("http://127.0.0.1:" + Port(a.Resource.Value) + "/"))),
                 Require(WindowsInstallDirectory.Transform(new(Destination(a.Resource.Value)))),
                 Require(IisApplicationPoolReference.Transform(new(Pool(a.Resource.Value))))))))
             .ToImmutableArray();
