@@ -92,7 +92,7 @@ try {
         $pool = [string]$site.Pool
         $port = [int]$site.Port
         $path = [IO.Path]::GetFullPath([string]$site.Path)
-        if ($name -notmatch '^[a-z0-9-]+
+        if ($name -notmatch '^[a-z0-9-]+$' -or $name.Length -gt 64 -or $pool -cne $name -or
             $names.ContainsKey($name) -or $manager.Sites[$name] -or $manager.ApplicationPools[$pool]) {
             throw "IIS site or application pool name conflict: $name"
         }
