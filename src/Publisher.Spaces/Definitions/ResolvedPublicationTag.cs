@@ -43,10 +43,13 @@ public sealed record ResolvedPublicationTag : DiscreteSpace<ResolvedPublicationT
 
         var requested = candidates.Where(x => x.Tag == input.Requested).ToArray();
         if (requested.Length != 1)
-            return Error.New($"Requested tag {input.Requested.Value} does not exist among eligible stable tags.");
+            return Error.New($"Requested tag {input.Requested.Value} does not exist among eligible publication tags.");
 
         var latest = candidates.Max(x => x.Tag.NumericVersion)!;
-        var highest = candidates.Where(x => x.Tag.NumericVersion == latest).ToArray();
+        var sameCore = candidates.Where(x => x.Tag.NumericVersion == latest).ToArray();
+        var highest = sameCore.Where(candidate => !sameCore.Any(other =>
+            other.Tag.ComparePrecedence(candidate.Tag).Match(Some: comparison => comparison > 0, None: () => false)))
+            .ToArray();
         if (highest.Length != 1)
             return Error.New("Latest version is ambiguous: " + string.Join(", ", highest.Select(x => x.Tag.Value)));
         if (highest[0].Tag != input.Requested)

@@ -45,3 +45,7 @@ The reports in each increment were recorded at the time of implementation; this 
 The stable tag syntax and precedence, explicit versioned participant-tag map, same-owner source restriction, non-overwriting profile storage, PAT via stdin, dedicated empty IIS destinations and external application configuration are realizations or conservative candidate restrictions, not new globally ratified scope requirements. Historical tag consistency is now checked within the local journal on admission; real IIS diagnostics and their execution-time integration, protected profile administration, application configuration, cancellation and recovery remain work.
 
 Current execution boundary: manual file publication and coordinated local loopback HTTP CLI with owner configuration handoff verified; local HTTPS support implemented with new CI pending. General IIS layouts, exact current-runtime observations and actual Landing validation are not inferred from the synthetic fixture. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.
+
+## Contextual version convention — correction to 02A
+
+See [10 — four-part contextual publication tags](10-contextual-publication-tags.md). The stable-only candidate policy is superseded; legacy stable tags remain readable. CI pending.
