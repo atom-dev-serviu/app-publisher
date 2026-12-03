@@ -50,13 +50,13 @@ public sealed partial class DifferentialPlanningTests
             }
 
             var landingRoot = CreateFixtureComposition(root.FullName, "landing-composition",
-                "example/landing-composition", Shared, repositoryPaths, revisions);
+                "atom-dev-serviu/landing-composition", Shared, repositoryPaths, revisions);
             var managementRoot = CreateFixtureComposition(root.FullName, "management-composition",
-                "example/management-composition", owners, repositoryPaths, revisions);
+                "atom-dev-serviu/account-management-composition", owners, repositoryPaths, revisions);
             var map = new Dictionary<string, string>(repositoryPaths)
             {
-                ["example/landing-composition"] = landingRoot,
-                ["example/management-composition"] = managementRoot
+                ["atom-dev-serviu/landing-composition"] = landingRoot,
+                ["atom-dev-serviu/account-management-composition"] = managementRoot
             };
             VersionedComposition ReadComposition(string directory, string repo)
             {
@@ -68,8 +68,8 @@ public sealed partial class DifferentialPlanningTests
                 return Require(VersionedComposition.Transform(new(version, observation)));
             }
 
-            var landing = ReadComposition(landingRoot, "example/landing-composition");
-            var management = ReadComposition(managementRoot, "example/management-composition");
+            var landing = ReadComposition(landingRoot, "atom-dev-serviu/landing-composition");
+            var management = ReadComposition(managementRoot, "atom-dev-serviu/account-management-composition");
             var before = Bindings(landing, "differential-landing");
             var after = Bindings(management, "differential-management");
             var prior = SuccessfulLanding(landing, before);
