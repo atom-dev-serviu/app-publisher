@@ -1,91 +1,114 @@
-name: Service verification
-
+name: Publisher verification
 on:
   push:
-    branches:
-      - main
-      - 'infer/**'
-      - 'test/**'
-      - 'verify/**'
+    branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      level:
-        description: "Manual verification level (PRs to main always run integration)"
-        required: true
-        type: choice
-        options: [integration, fast, build]
-        default: integration
-
 permissions:
   contents: read
-  packages: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  verification:
-    name: Verify service
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env:
-      NuGetPackageSourceCredentials_serviu_private: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Select tier (fail closed on unknown branches)
-        id: tier
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          MANUAL_LEVEL: ${{ inputs.level }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT" == "workflow_dispatch" ]]; then
-            level="${MANUAL_LEVEL:-integration}"
-          else
-            branch="$REF_NAME"
-            # On pull requests, the destination is authoritative. A direct
-            # PR from infer/* to main must NEVER avoid integrated tests.
-            if [[ "$EVENT" == "pull_request" ]]; then branch="$BASE_REF"; fi
-            case "$branch" in
-              infer/*) level=build ;;
-              test/*) level=fast ;;
-              verify/*|main) level=integration ;;
-              *) level=integration ;;
-            esac
-          fi
-          case "$level" in build|fast|integration) ;; *) exit 1 ;; esac
-          echo "level=$level" >> "$GITHUB_OUTPUT"
-          echo "Verification tier: $level" >> "$GITHUB_STEP_SUMMARY"
-          echo "Event: $EVENT; destination: ${BASE_REF:-<push>}; source: ${HEAD_REF:-$REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-
-      - name: Restore
-        run: dotnet restore Templates.sln
-
-      - name: Compile (all tiers)
-        run: dotnet build Templates.sln -c Release --no-restore
-
-      - name: Fast semantic and behavioral regressions (test/* and higher)
-        if: steps.tier.outputs.level == 'fast' || steps.tier.outputs.level == 'integration'
-        run: dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-not-trait "Category=SqlServer"
-
-      - name: Confirm Docker availability (verify/* and main only)
-        if: steps.tier.outputs.level == 'integration'
-        run: docker info
-
-      - name: SQL Server / Testcontainers regressions (verify/* and main only)
-        if: steps.tier.outputs.level == 'integration'
-        run: dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-trait "Category=SqlServer"
-
-      - name: Publish Hosting (verify/* and main only)
-        if: steps.tier.outputs.level == 'integration'
-        run: dotnet publish src/Templates.Hosting/Templates.Hosting.csproj -c Release --no-build -o artifacts/hosting
+      - name: Validate embedded PowerShell syntax
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $scripts = @(Get-ChildItem src/Publisher.Grounding -Filter '*.ps1' -File) + @(Get-ChildItem tests/fixtures -Filter '*.ps1' -File)
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -ne 0) {
+              throw "PowerShell syntax validation failed: $($script.Name): $($errors[0].Message)"
+            }
+          }
+      - run: dotnet restore Publisher.sln --configfile NuGet.Config
+      - run: dotnet build Publisher.sln -c Release --no-restore
+      - run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
+      - run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
+      - run: dotnet artifacts/publisher/app-publisher.dll scope
+      - name: Verify synthetic empty IIS laboratory
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests
+      - name: Verify synthetic IIS installation and health
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests -ExecuteApplications
+      - name: Publish self-contained Windows single-file executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet publish src/Publisher.Hosting -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:PublishAot=false -p:DebugType=None -p:DebugSymbols=false -o artifacts/windows-single-file
+          if ($LASTEXITCODE -ne 0) { throw 'Single-file publish failed.' }
+          $root = (Resolve-Path artifacts/windows-single-file).Path
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'app-publisher.exe') { throw 'Expected exactly one executable in the distribution.' }
+          $exe = $files[0].FullName
+          function Invoke-Checked([string[]]$Arguments, [string]$Expected) {
+            $output = (& $exe @Arguments | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $output -notmatch $Expected) { throw "Bundled command failed: $($Arguments[0]) $($Arguments[1])" }
+          }
+          $name = 'bundle-' + [Guid]::NewGuid().ToString('N').Substring(0,12)
+          Invoke-Checked @('--help') 'Usage: app-publisher'
+          Invoke-Checked @('scope') 'Cut 01'
+          Invoke-Checked @('profile','create',$name,'example/publisher-fixture','Staging') $name
+          Invoke-Checked @('profile','get',$name) 'example/publisher-fixture'
+          Invoke-Checked @('profile','list') $name
+          Invoke-Checked @('publication','list') 'No recorded publication attempts'
+          $fixture = Join-Path $env:RUNNER_TEMP ('bundle-composition-' + $name)
+          New-Item -ItemType Directory -Force "$fixture/AppHost","$fixture/services" | Out-Null
+          '<Project Sdk="Microsoft.NET.Sdk.Web" />' | Set-Content "$fixture/services/Demo.Hosting.csproj"
+          '<Project Sdk="Aspire.AppHost.Sdk/13.6.5"><ItemGroup><ProjectReference Include="../services/Demo.Hosting.csproj" /></ItemGroup></Project>' | Set-Content "$fixture/AppHost/AppHost.csproj"
+          @'
+          using Projects;
+          var builder = DistributedApplication.CreateBuilder(args);
+          builder.AddProject<Demo_Hosting>("demo-hosting").WithHttpHealthCheck("/healthz");
+          builder.Build().Run();
+          '@ | Set-Content "$fixture/AppHost/AppHost.cs"
+          Invoke-Checked @('composition','inspect',$fixture) 'demo-hosting'
+      - name: Prepare verified Windows laboratory package
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $root = (Resolve-Path artifacts/windows-single-file).Path
+          $exe = Join-Path $root 'app-publisher.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Windows apphost missing.' }
+          if (-not [Environment]::Is64BitProcess) { throw 'Expected x64 Windows packaging runner.' }
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'Published executable smoke check failed.' }
+          $commit = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Source revision unavailable.' }
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse | Sort-Object FullName | ForEach-Object {
+            [ordered]@{
+              path = $_.FullName.Substring($root.Length + 1).Replace('\','/')
+              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              length = $_.Length
+            }
+          })
+          $build = [ordered]@{
+            format = 1
+            sourceCommit = $commit
+            runId = $env:GITHUB_RUN_ID
+            target = 'Windows x64, self-contained single-file .NET 10 (JIT)'
+            purpose = 'Laboratory verification only; not a release or deployment certificate'
+            files = $files
+          }
+          $build | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'publisher-build.json') -Encoding UTF8
+      - name: Upload verified Windows laboratory package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-publisher-windows-lab
+          path: artifacts/windows-single-file/
+          if-no-files-found: error
+          retention-days: 7

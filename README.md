@@ -1,123 +1,121 @@
-# VSlices Service Template
+# App Publisher
 
-Plantilla inicial para servicios de Serviu con .NET 10 y VSlices. La verificación efectiva del commit debe consultarse en GitHub Actions.
+Public application publication tool, developed in C# using VSlices. The first use case is the coordinated initial installation of a Composition on prepared Windows/IIS infrastructure. This checkpoint implements reproducible build, profile registration, version/source inspection, read-only installation planning and complete artifact preparation. **Manual file publication and coordinated local loopback IIS publication are available. No SQL operation is exposed.** Optional local laboratory bootstrap can create new empty IIS resources.
 
-## Proyectos
-- `Templates.Spaces`: valores y transformaciones; adopta VSlices `0.6.0-preview.2` y ejecuta las Laws de la versión VSlices instalada; para nuevos modelos, consultar la Skill `vslices-spaces-development`.
-- `Templates.Work`: módulo `Items/` con `ItemAlgebra` y cuatro Features en `Items/Features/`; `Eff<Algebra, Response> Get(Request)` y cada Feature con interfaz `Algebra` propia (FM011); `ItemAlgebra` compone el runtime con `PointReader`/`PointWriter`/`PointRemover` del paquete `VSlices.Work.DataAccess`.
-- `Templates.Grounding`: adaptadores alternativos **en memoria** y **EF Core SQL Server**.
-- `Templates.Hosting`: HTTP de demostración y runtime, ahora con cookie Serviu reconocible y autorización de sesión para rutas `/internal/*`. No emite cookies y no reemplaza una política de autorización de negocio.
-- `Templates.RegressionTests`: **xUnit v3 4.0.2**, runner Microsoft Testing Platform, pruebas rápidas y SQL Server/Testcontainers.
+## Build and execute
 
-La prueba `FeatureModelingLawsTests` comprueba los contratos nominales FM001–FM011 (FM007 retirada) en las cuatro Features de `Item`. Los Responses representan únicamente éxito; el rechazo de operaciones (como un ID duplicado en `CreateItem`) utiliza el canal de fallo de `Eff`, observado como `Fin<Response>`. `ReadItem` conserva la semántica de presencia obligatoria del Framework.
-
-La prueba `SpacesModelingLawsTests` ejecuta las Laws disponibles en la versión instalada de Framework sobre cada definición de `Templates.Spaces.Definitions` y remite al [documento de modelado de Spaces](https://github.com/vslices/framework/blob/master/docs/spaces/modeling.md) si detecta una infracción. Además, las regresiones de `Item` prueban la validez de transiciones `Evolve(old, @new)`, incluida la preservación de identidad, y la igualdad semántica exigida por SM008.
-
-## Paquetes privados de Authentication — onboarding obligatorio
-
-Además de los paquetes públicos VSlices `0.6.0-preview.2`, esta plantilla consume **`Authentication.Work` y `Authentication.Hosting` en `0.1.0-preview.1`**, con `Authentication.Spaces` y `Authentication.Grounding` transitivos. Se descargan del feed privado `https://nuget.pkg.github.com/atom-dev-serviu/index.json`.
-
-**Antes del primer `dotnet restore`, cada desarrollador debe crear su propio PAT GitHub (classic) con `read:packages`**, tener acceso de lectura a los paquetes y configurar las credenciales temporalmente en su shell. El `NuGet.Config` del repo contiene fuentes y source mapping, **sin secretos**. Sigue [Onboarding de Authentication (PAT classic, PowerShell, Bash y CI)](docs/development/private-authentication-onboarding.md). No compartas tu token ni lo incluyas en `NuGet.Config`.
-
-En GitHub Actions, la plantilla usa `GITHUB_TOKEN` con `packages: read` **después de que cada paquete privado conceda acceso al repositorio en Manage Actions access**. Es una configuración externa que debe verificarse antes del siguiente release.
-
-## Verificación local
-
-```bash
-dotnet restore Templates.sln
-dotnet build Templates.sln -c Release
-dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-not-trait "Category=SqlServer"
-dotnet run --project tests/Templates.RegressionTests/Templates.RegressionTests.csproj -c Release --no-build -- --filter-trait "Category=SqlServer"
+```sh
+dotnet restore Publisher.sln --configfile NuGet.Config
+dotnet build Publisher.sln -c Release --no-restore
+dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
+dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
+dotnet artifacts/publisher/app-publisher.dll --help
 ```
 
-La última prueba requiere Docker. La CI ahora tiene tres niveles condicionados por rama: `infer/*` compila, `test/*` compila y ejecuta tests rápidos, `verify/*` y las PR hacia `main` añaden integración con SQL Server/Testcontainers y publicación de Hosting. Consulta [política de verificación progresiva](docs/development/verification-tiers.md). La ruta de PR hacia `main` siempre exige el nivel máximo. Se utiliza el runner ejecutable de xUnit v3 con Microsoft Testing Platform, no filtros VSTest de xUnit v2.
+The successful Windows verification job uploads a framework-dependent laboratory package, `app-publisher-windows-lab`, including the executable, its dependencies and a source/run/file-hash inventory. Download from the corresponding Actions run and extract the whole archive. This is an unsigned test artifact, not a release or deployment certificate. It is uploaded only after the Windows/IIS tests pass and retained for seven days.
 
-## Storage
+Requires .NET 10 SDK and Git for source operations. All Publisher build dependencies resolve from NuGet.org; no organizational feed or credentials are required. Target builds may require separately provisioned NuGet access. The CI uses synthetic repositories and applications, never private sources or target credentials.
 
-Sin `ConnectionStrings__Database`, Hosting utiliza un repositorio de memoria volátil solo para demostración. Si se proporciona `ConnectionStrings__Database`, Hosting utiliza EF Core SQL Server.
+## Current CLI
 
-**Importante:** el host no crea ni migra bases automáticamente. El esquema de las pruebas de integración se genera con `EnsureCreatedAsync` **exclusivamente contra SQL Server efímero de Testcontainers**. En proyectos reales, crear migraciones EF versionadas, estrategia de despliegue y supervisión antes de aplicar cambios de esquema.
+Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` if no executable alias is configured.
 
-## Contenedor
+| Command | Current behavior |
+|---|---|
+| `scope` | Reports the first-cut boundary. |
+| `profile create NAME OWNER/REPO ENV [ENV]` | Registers a repository profile with at least one explicitly selected environment. |
+| `profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply]` | Generates complete environment-specific bindings from verified source, defaults and explicit overrides; preview unless applied. No IIS changes. |
+| `profile get NAME` / `profile list` | Reads registered profiles. |
+| `profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL` | Records an authorized IIS application, URL, physical destination and pool in the selected environment. |
+| `profile bindings NAME ENV` | Reads configured associations. |
+| `version resolve PROFILE TAG` | Resolves the selected latest eligible Composition tag. |
+| `composition inspect DIRECTORY` | Inspects supported AppHost declarations from a local directory; no revision verification. |
+| `composition inspect-tag PROFILE TAG` | Verifies the tagged source, participant tags, recursive gitlinks and topology. |
+| `host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
+| `configuration generate PROFILE TAG ENV [--github-token-stdin]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
+| `publication list` | Lists local recorded attempts, including unresolved operations; no mutation or liveness claim. |
+| `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
+| `plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
+| `prepare PROFILE TAG ENV` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
+| `stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
+| `publish PROFILE TAG ENV --apply [--github-token-stdin]` | Coordinated initial local loopback IIS installation, after interactive owner configuration confirmation. |
+| `publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin]` | First file publication to authorized empty directories with null-only appsettings; no IIS operations or health certification. |
+| `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
-```bash
-docker buildx build \
-  --secret id=serviu_nuget_credentials,env=NuGetPackageSourceCredentials_serviu_private \
-  --load -t serviu-service-template .
-docker run --rm -p 8080:8080 serviu-service-template
+ENV is explicitly `Staging` or `Production`. `plan` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
+
+### Profiles and authorized destinations
+
+A profile requires at least one of Staging or Production, not both. Only explicitly selected environment files are created. For example, a Production-only server:
+
+```powershell
+app-publisher profile create demo example/composition Production
+app-publisher profile bind demo Production app-a "Example Site" "/app-a" "https://portal.example.invalid/app-a" "D:\\Applications\\AppA" "ExamplePool"
+app-publisher profile bindings demo Production
 ```
 
-El HTTP exige cookie Serviu e identidad reconocible para `/internal/items` (sin sesión → 401; principal no admitido → 403); `/healthz` permanece disponible sin cookie. **El template no configura el keyring SSO compartido ni autorización por recurso**, de modo que no valida interoperabilidad con Accounts ni es productivo por defecto. El PAT NuGet solo sirve para descargar paquetes y no autentica al usuario ante la aplicación.
+Profile files live under the current user's LocalApplicationData/AppPublisher/profiles:
 
-
-## Despliegue manual de referencia en Railway
-
-[`railway-staging-manual-deploy.yml`](.github/workflows/railway-staging-manual-deploy.yml) replica el procedimiento manual de `ticket-service` e `identity-service`: se invoca desde `main`, exige el SHA exacto de `main`, una confirmación explícita y utiliza el environment protegido `qa-internal` y el secret `SERVIU_QA_RAILWAY_TOKEN`.
-
-Como no existe un Railway Service asignado al template, el workflow recibe temporalmente **`service_id`** como entrada (UUID del servicio de destino). Un *Service ID* identifica el servicio existente; no es un *Deployment ID*, que identifica una ejecución concreta. El proyecto `serviu-deploy` y el ambiente `staging` son los mismos de los servicios de referencia. El workflow no crea recursos en Railway, no despliega automáticamente al hacer push y no requiere submódulos privados.
-
-**Advertencia operativa:** este workflow detiene el despliegue remoto hasta que exista un mecanismo seguro y validado para proporcionar las credenciales del feed privado durante el build remoto. `railway up` no reenvía el secreto BuildKit del Dockerfile. No incrustes un PAT en argumentos/capas de Docker ni intentes desplegar sin keyring SSO compartido y autorización de negocio.
-
-
-## Entrega de archivos para Serviu (Windows)
-
-[`serviu-windows-release.yml`](.github/workflows/serviu-windows-release.yml) se ejecuta **cuando se publica un GitHub Release** con un tag como `v0.1.0` o `v0.1.0-preview.1`. No publica automáticamente cada push ni instala el servicio en Serviu. El tag debe apuntar a un commit incluido en el historial de `main`.
-
-El flujo verifica las regresiones rápidas y SQL Server/Testcontainers, y empaqueta `Templates.Hosting` con el equivalente no interactivo del perfil Visual Studio `FolderProfile.pubxml` suministrado para este template:
-
-```bash
-dotnet publish src/Templates.Hosting/Templates.Hosting.csproj \
-  -c Release -f net10.0 -r win-x64 --self-contained true \
-  -p:PublishReadyToRun=false -o artifacts/serviu/win-x64
+```text
+profile-demo/
+  profile.json
+  production.json
 ```
 
-Se entrega un `Templates.Hosting-<tag>-win-x64-self-contained.zip` y su `.sha256` tanto en **Assets del GitHub Release** como en **GitHub Actions Artifacts** (retención de 90 días). El ZIP contiene los archivos publicados en su raíz. No incluye scripts de instalación ni realiza despliegues automáticos en IIS. Las propiedades del perfil que corresponden a interacción de Visual Studio (abrir sitio al publicar) o limpieza de un destino existente no aplican a este empaquetado aislado. Para publicar no se necesitan credenciales de servidores Serviu.
+An environment file stores explicit per-application authorized destinations (including physical path and pool), not secrets. The operator may assemble its bindings incrementally; only exact coverage of a discovered Composition is sufficient for planning. There is no environment fallback, implicit creation or requirement to have the other environment. IIS observation must match the stored target; it does not grant permission to publish to a newly observed directory. The local bootstrap creates only Staging and records the derived physical paths/pools. Manual per-resource binding permits existing HTTPS/DNS URLs; the [defaults/overrides generator](docs/development/increments/01e-profile-generation.md) materializes complete explicit mappings without changing IIS, DNS or TLS configuration. The local bootstrap can optionally create dedicated HTTPS bindings using a previously installed and trusted localhost certificate; certificate creation and trust administration remain external.
 
-**Antes de instalar:** configurar IIS o el hosting correspondiente, keyring/certificados compartidos con Account Service, cookie/SSO, políticas de acceso a los recursos, cadenas de conexión y estrategia de migración. La validación de una sesión de cookie no equivale a autorización suficiente para exponer un servicio real.
+Old flat profile registrations are rejected instead of silently trusting observed IIS configuration. Back up and explicitly recreate/migrate them with the authorized destinations. There is no automatic migration, removal or environment-add/update command in this checkpoint.
 
-## Documentación
+### Read-only prerequisites and journal
 
-- [Instrucciones para agentes](AGENTS.md)
-- [Skill local de descubrimiento para Spaces](.agents/skills/vslices-spaces-development/SKILL.md) (remite a la Skill propietaria de Framework)
-- [Arquitectura](docs/architecture/README.md)
-- [Guía de actualización para servicios existentes y nuevas versiones de la plantilla](UPGRADING.md)
-- [Onboarding de paquetes privados Authentication con PAT classic](docs/development/private-authentication-onboarding.md)
-- [Migración a VSlices 0.6.0-preview.2 e informe de modelado](docs/development/vslices-0.6.0-preview.2-migration.md)
-- [xUnit v3 + Microsoft Testing Platform](https://xunit.net/docs/getting-started/v3/microsoft-testing-platform)
-- [VSlices Framework](https://github.com/vslices/framework)
-- [Arquitectura Servicio, Producto y Composition](https://github.com/the-alive-lab/vslices/blob/main/products/framework/service-product-nexus.md)
+See [host diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). SQL availability, initial database state and credentials belong to the environment owner; Publisher does not connect to SQL or receive connection strings. The [configuration template generator](docs/development/increments/04c-operational-configuration.md) creates null-only appsettings files from a versioned source declaration. The environment owner fills and validates the effective values. The [owner-managed configuration handoff](docs/development/increments/06b-owner-configuration-handoff.md) is part of the coordinated local installation. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. Manual file publication is exposed with explicit IIS absolution. Coordinated local loopback IIS publication requires interactive owner configuration confirmation. The [staged prerequisite check](docs/development/increments/04e-artifact-runtime-compatibility.md) checks host and actual Hosting runtime metadata. Work coordinates journaled installation effects on dedicated local root sites; it does not configure application secrets or SQL.
 
-No se agregan `RESPONSIBILITIES.md`, submódulos ni dependencias ajenas al ejemplo.
+### Prepare a local IIS laboratory
 
-## Actualizar un servicio existente
+No manual source checkout or configured GitHub login is required. See [local laboratory bootstrap](docs/development/increments/01c-local-laboratory-bootstrap.md) for preview/apply usage and prerequisites. This is optional and restricted to new local Staging resources, not provisioning in SERVIU.
 
-**No uses `switch-template-version.py --apply` para migrar un servicio ya personalizado.** El script reemplaza el árbol versionado y puede eliminar código propio. Para actualizar los paquetes, los contratos FM011/SM008 y las pruebas, sigue la [guía de actualización incremental](UPGRADING.md) y registra las verificaciones reales del servicio.
+### Source convention (provisional)
 
-La siguiente versión **de esta plantilla** incorporará VSlices `0.6.0-preview.2` y Authentication privado `0.1.0-preview.1`; el número del tag de la plantilla es independiente del de NuGet y se define al publicar el GitHub Release.
+The Composition tag must be the latest eligible stable numeric tag (`vMAJOR.MINOR[.PATCH]`); an ambiguous or older selection fails. A participant may intentionally be on an earlier tag than its own latest. The explicit application-owning participant tag map is read from a versioned `publication-tags.json` at the Composition root:
 
-## Crear un servicio desde la plantilla
-
-Después de usar **Use this template** en GitHub, estos scripts deben ejecutarse desde la raíz del repositorio generado (requieren Python 3 y Git).
-
-**Renombrar** el texto literal `Template` (incluidos nombres de proyectos y rutas):
-
-```bash
-python3 scripts/rename-template.py Folder          # vista previa
-python3 scripts/rename-template.py Folder --apply  # aplica y crea commit
+```json
+{
+  "participants": {
+    "services/example-service": "v0.1",
+    "products/example-product": "v0.3"
+  }
+}
 ```
 
-Ejemplo: `Templates.Work` pasa a `Folders.Work`. El reemplazo distingue mayúsculas; `template` no se cambia. No se modifican archivos binarios, ignorados ni el directorio `scripts/`.
+This map is not an application inventory. AppHost project references and direct `AddProject<T>` declarations identify the applications and their health routes/dependencies; Git gitlinks identify the pinned commits. Publisher requires each participant tag to resolve to its gitlink and verifies recursive pins. Dynamic or ambiguous AppHost declarations fail closed. The supported first-cut source boundary is explicit HTTPS GitHub repositories in the same owner. A target owner must adopt the manifest and tag convention before publication of the real Composition can be verified.
 
-**Seleccionar otra versión publicada** después de crear el repositorio:
+Preparation executes trusted target build code; Git configuration isolation is not a sandbox for MSBuild or application code. A successful preparation or staging retains the workspace for examination; failures during preparation can also retain it for diagnosis. Do not point a cleanup tool at arbitrary directories.
 
-```bash
-python3 scripts/switch-template-version.py v0.1.0          # vista previa del diff
-python3 scripts/switch-template-version.py v0.1.0 --apply  # REEMPLAZO DESTRUCTIVO y commit automático
-python3 scripts/rename-template.py Folder --apply         # renombrar DESPUÉS de elegir la versión
-```
+## Scope and evidence
 
-**PELIGRO: NO ES UNA ACTUALIZACIÓN INCREMENTAL.** El segundo script reemplaza **todo el contenido versionado** por el árbol del tag especificado de `atom-dev-serviu/template-service`: elimina cambios del servicio (código, workflows, documentación, configuraciones y el renombrado previo) que no existan en el tag. No conserva personalizaciones. Exige árbol limpio, permite previsualizar, protege el repositorio fuente, crea una rama local `backup/before-template-switch-...` antes de modificar y crea un commit con el SHA fuente y la referencia al respaldo. No hace push automáticamente. Conserva `.git` y archivos ignorados. Los tags deben existir y ser accesibles con credenciales Git; comprobar su SHA antes de aplicar.
+- [Scope elicitation](docs/behavior-matrix-review.md)
+- [Technology decision](docs/decisions/001-powershell-to-vslices-csharp.md)
+- [First cut](docs/scope/cut-01-landing-initial-installation.md)
+- [History](docs/history/README.md)
+- [Increment checkpoint and verified CI](docs/development/increments/README.md)
+- [Architecture](docs/architecture/README.md)
 
-**Si se selecciona un tag antiguo, el propio script puede desaparecer después del reemplazo.** Guardar la referencia al commit de respaldo si se necesita deshacer. Recomendación: elegir versión **antes** de ejecutar el renombrado y cualquier desarrollo propio.
+The CLI is a Hosting realization, not a separate domain or project. Spaces, Work, Grounding and Hosting preserve the template's dependency direction. Desktop UI is a possible future realization. No private Authentication packages or service deployment workflows are required.
 
-Las versiones de la plantilla son independientes de la versión de los paquetes VSlices. El botón **Use this template** copia la rama predeterminada, no permite seleccionar tags; el script anterior habilita esa selección de forma explícita.
+## Remaining first-cut work
+
+General operational installation against prepared IIS (the initial fixture-only execution is implemented), integrated prerequisite evidence (operator-managed appsettings handoff, per-artifact runtime compatibility and final permissions), binding operational execution to the authorized target identity, crash reconciliation and production-safe bounded recovery/cancellation, health verification of the real Landing composition and installed-state evidence. The laboratory is local to the operator; CI results do not establish that it is configured, that migrations are reversible or that Landing is operational.
+
+### Explicit IIS status absolution
+
+See [04D](docs/development/increments/04d-iis-status-absolution.md). Strict host/plan/stage reject missing IIS evidence and suggest `--absolve-iis-status` for IIS-only failures. The flag uses actual physical destination evidence, not fabricated IIS observations, and warns that IIS configuration, startup and health remain manual. The file-only `publish` modality requires both the flag and `--apply`; copies only to preauthorized existing empty unlinked paths and generates null-only environment settings from the versioned declaration. Ensure targets are offline and unused before invoking. FilesPublished is not Succeeded. No SQL connection or inspection. General IIS layouts remain outside coordinated local support.
+
+### Coordinated local IIS publication
+
+`app-publisher publish PROFILE TAG ENV --apply --github-token-stdin` requires an interactive terminal and prepared dedicated stopped root sites with exact loopback HTTP or trusted HTTPS bindings. After verified copies the operator fills the destination appsettings outside Publisher and explicitly confirms readiness; Publisher never reads effective values. See [06B](docs/development/increments/06b-owner-configuration-handoff.md). After handoff, recovery is not automatic, even before startup. General subapplications, DNS and shared TLS/SNI bindings are not certified by this adapter. The original LC07 still requires actual Landing health verification in the operator's local laboratory. No connection strings are supplied to Publisher.
+
+### Interrupted operations
+
+`app-publisher publication list` discovers recorded attempts without an ID. `publication status ATTEMPT_ID` reports the recorded source, targets, workspace and transition history, with explicit warnings after configuration handoff or possible startup. Both commands are read-only; an unresolved record blocks new attempts in the local store. No automatic resume, journal deletion, manual recovery certification or assertion that a process is no longer running. See [07B](docs/development/increments/07b-interrupted-attempt-diagnostics.md).
+
+For an application requiring HTTPS in Staging, prepare an existing trusted localhost server certificate in LocalMachine/My (with private key and SAN) under operator authority. The optional laboratory bootstrap flag `--https-certificate-thumbprint=THUMBPRINT` selects local HTTPS instead of HTTP using that public certificate reference. Publisher never creates certificates or modifies certificate trust. Health connects to the exact IPv4 loopback interface with normal TLS validation. See [06C](docs/development/increments/06c-local-https.md).
