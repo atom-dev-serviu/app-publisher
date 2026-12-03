@@ -33,6 +33,13 @@ This is an implementation checkpoint, not a revision of the historical approved 
 
 The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.
 
+## Corte 02 — observación diferencial (rama, sin merge)
+
+| Incremento | Evidencia | Límite |
+|---|---|---|
+| [08 — Landing → Account Management](08-account-management-differential-case.md) | Identidad operacional, decisión diferencial y pruebas de conservación de cuatro participantes compartidos | Modelo y regresiones sintéticas; no es instalación real |
+| [08B — observación instalada](08b-read-only-installed-observation.md) | Inspección de archivos reales, presencia de configuración, salud HTTP y Feature `PlanDifferentialPublication` + CLI `plan-diff` | Solo lectura; sin preparación, ejecución ni journal diferencial. Consultar CI del PR #2 |
+
 ## Observed development issues and corrective actions
 
 - Windows Git fixtures contained read-only object files: cleanup was adapted and reverified in run 47033843434.

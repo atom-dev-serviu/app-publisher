@@ -99,3 +99,9 @@ Los compromisos específicos de actualización de Endorsment permanecen **pendie
 | DC16 | Reorientado: primero Landing → Account Management; Endorsment como escenario posterior de actualización |
 
 El cambio del caso conductor fue solicitado explícitamente después de descubrir la divergencia de commits en Endorsment. Este documento conserva esa trayectoria sin convertir la nueva selección en prueba de que ya exista una instalación operacional.
+
+## 7. Incremento 08B — observación instalada real
+
+Se agregó el [observador de instalación y su Feature](08b-read-only-installed-observation.md) en la rama del PR #2. Lee del journal existente únicamente la procedencia de intentos exitosos, observa archivos actualmente instalados, configuración sin leer valores efectivos y salud HTTP, y entrega evidencia a `DifferentialPublicationCandidate`. Se expone el comando `plan-diff` sin `--apply`.
+
+Las pruebas de filesystem usan rutas temporales y artefactos sintéticos (en Windows); la observación de IIS sigue usando evidencia ficticia en esas pruebas. El laboratorio previo de IIS real del Corte 01 no acredita aún una instalación diferencial completa. Para el estado de compilación y tests consultar el CI del PR.
