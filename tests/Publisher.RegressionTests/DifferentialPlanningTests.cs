@@ -9,6 +9,8 @@ public sealed class DifferentialPlanningTests
 {
     private const string IdentityPin = "9bcf4920569808c755bc2ddf142e82914676bea1";
     private const string AccountsPin = "8d3842f287e0c5cbf64f873097f38ca1f7625636";
+    // Explicitly requested account-service main commit; not currently pinned by either composition.
+    private const string RequestedAccountsPin = "a2eef3080964cf2c678e070295043894910aaa9d";
     private const string FoldersPin = "7b3c2585acb01eabb178e8097a1fa01bb0926a39";
     private const string LandingPin = "f02e21db7c1e5d8330f9af09d0e4cf9c2d06295a";
     private const string ManagementPin = "7e20c059d5281ff2b9aef827ca0e934e6b86e0e6";
@@ -296,13 +298,21 @@ public sealed class DifferentialPlanningTests
     }
 
     [Fact]
-    public void A_different_accounts_pin_is_not_a_reason_to_force_an_unreviewed_update()
+    public void Requested_account_service_commit_requires_upgrade_review_instead_of_false_conservation()
     {
-        var fixture = Scenario(new string('e', 40));
+        // The actual Account Management composition still pins AccountsPin; this is a
+        // synthetic counterfactual objective using the explicitly requested commit.
+        // Its participant tag v0.2 is also synthetic: no owner tag has been certified.
+        var fixture = Scenario(RequestedAccountsPin);
         var plan = Evaluate(fixture.Objective, fixture.Bindings, [fixture.Prior], fixture.Observed);
         Assert.True(plan.HasBlocks);
-        Assert.Equal(DifferentialOperationKind.Block, plan.Decisions.Single(d =>
-            d.Application.Resource.Value == "accounts-hosting").Operation);
+        var accounts = plan.Decisions.Single(d => d.Application.Resource.Value == "accounts-hosting");
+        Assert.Equal(DifferentialOperationKind.Block, accounts.Operation);
+        Assert.Equal(AccountsPin, accounts.PriorCommit);
+        Assert.Equal(RequestedAccountsPin, accounts.RequiredCommit);
         Assert.Equal(3, plan.Decisions.Count(d => d.Operation == DifferentialOperationKind.Conserve));
+        Assert.Equal(1, plan.Decisions.Count(d => d.Operation == DifferentialOperationKind.Install));
+        Assert.Equal(1, plan.Decisions.Count(d => d.Operation == DifferentialOperationKind.Block));
+        Assert.DoesNotContain(plan.Decisions, d => d.Operation == DifferentialOperationKind.Update);
     }
 }
