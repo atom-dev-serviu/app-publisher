@@ -3,6 +3,8 @@ using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Profiles.Features;
 using Publisher.Work.Sources;
+using Publisher.Work.Compositions;
+using Publisher.Work.Compositions.Features;
 using Publisher.Work.Sources.Features;
 
 namespace Publisher.Hosting;
@@ -14,7 +16,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY]");
             return 0;
         }
 
@@ -22,12 +24,31 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: profile registration and tag resolution; publication is not implemented.");
+            output.WriteLine("Status: profile registration, tag resolution and local topology inspection; publication is not implemented.");
             return 0;
         }
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}"); return 0; }
+        if (args is ["composition", "inspect", var directory])
+        {
+            try
+            {
+                var runtime = new CompositionAlgebra(new AppHostInspector().Inspect);
+                return LocalSourceDirectory.Transform(new(Path.GetFullPath(directory))).Match(
+                    Succ: source => DiscoverComposition.Get(new(source)).Run(runtime).Match(
+                        Succ: response =>
+                        {
+                            output.WriteLine("Local inspection only — no verified revision or deployment authorization.");
+                            foreach (var app in response.Topology.Applications)
+                                output.WriteLine($"{app.Resource.Value}\t{app.Project.Value}\t{app.Health.Value}\tWaitFor: {string.Join(",", app.ApplicationWaits.Select(x => x.Value))}\tExternal: {string.Join(",", app.InfrastructureWaits.Select(x => x.Value))}");
+                            output.WriteLine("Startup order: " + string.Join(" -> ", response.Topology.StartupOrder.Select(x => x.Value)));
+                            return 0;
+                        }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            { return Fail("Composition inspection failed: " + ex.Message); }
+        }
         if (args.Length is 4 or 5 && args[0] == "version" && args[1] == "resolve")
         {
             if (args.Length == 5 && args[4] != "--github-token-stdin")
