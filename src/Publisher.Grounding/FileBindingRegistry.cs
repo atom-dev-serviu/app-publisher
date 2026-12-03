@@ -4,58 +4,68 @@ using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Profiles;
 using Publisher.Work.Profiles.Features;
+using static Publisher.Grounding.FileProfileRegistry;
 
 namespace Publisher.Grounding;
 
 public sealed class FileBindingRegistry(string root)
 {
     public BindingAlgebra CreateAlgebra(GetProfile.Algebra profiles) => new(profiles, TryBind, List);
-    private string DirectoryFor(ProfileName profile, DeploymentEnvironment environment) =>
-        Path.Combine(Path.GetFullPath(root), "bindings", "profile-" + profile.Value, environment.Value);
+    internal static string PathFor(string directory, DeploymentEnvironment environment) =>
+        Path.Combine(directory, environment.Value.ToLowerInvariant() + ".json");
+
+    internal static void Initialize(string directory, DeploymentEnvironment environment) =>
+        WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, []));
 
     private IO<bool> TryBind(DeploymentBinding binding) => IO.lift(() =>
     {
-        var directory = DirectoryFor(binding.Profile, binding.Environment);
-        Directory.CreateDirectory(directory);
-        var destination = Path.Combine(directory, "resource-" + binding.Resource.Value + ".json");
-        var temporary = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
+        var directory = DirectoryFor(root, binding.Profile);
+        var destination = PathFor(directory, binding.Environment);
+        if (!File.Exists(destination)) throw new InvalidDataException("Requested environment configuration does not exist.");
+        // Serialize cooperating writers; do not silently lose an update.
+        using var gate = new FileStream(destination + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var existing = Read(destination, binding.Profile, binding.Environment);
+        if (existing.Bindings.Any(b => b.Resource == binding.Resource)) return false;
+        var next = Require(EnvironmentConfiguration.Transform(new(binding.Profile, binding.Environment,
+            existing.Bindings.Append(binding).ToImmutableArray())));
+        var temp = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, new StoredBinding(binding.Resource.Value,
-                    binding.Application.SiteName, binding.Application.VirtualPath, binding.Address.Value));
-                stream.Flush(flushToDisk: true);
-            }
-            try { File.Move(temporary, destination); }
-            catch (IOException) when (File.Exists(destination)) { return false; }
+            WriteNew(temp, new StoredEnvironment(next.Environment.Value, next.Bindings.Select(b =>
+                new StoredBinding(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
+                    b.Address.Value, b.Destination.Value, b.Pool.Value)).ToArray()));
+            File.Move(temp, destination, overwrite: true);
             return true;
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     });
 
     private IO<ImmutableArray<DeploymentBinding>> List(ProfileName profile, DeploymentEnvironment environment) => IO.lift(() =>
     {
-        var directory = DirectoryFor(profile, environment);
-        if (!Directory.Exists(directory)) return ImmutableArray<DeploymentBinding>.Empty;
-        var result = ImmutableArray.CreateBuilder<DeploymentBinding>();
-        foreach (var file in Directory.EnumerateFiles(directory, "resource-*.json").OrderBy(p => p, StringComparer.Ordinal))
-        {
-            using var stream = File.OpenRead(file);
-            var data = JsonSerializer.Deserialize<StoredBinding>(stream)
-                ?? throw new InvalidDataException("Empty environment binding.");
-            var resource = Require(ApplicationResourceReference.Transform(new(data.Resource)));
-            if (Path.GetFileName(file) != "resource-" + resource.Value + ".json")
-                throw new InvalidDataException("Binding resource does not match its storage key.");
-            result.Add(Require(DeploymentBinding.Transform(new(profile, environment, resource,
-                Require(IisApplicationReference.Transform(new(data.Site, data.VirtualPath))),
-                Require(ApplicationBaseAddress.Transform(new(data.BaseAddress)))))));
-        }
-        return result.ToImmutable();
+        var path = PathFor(DirectoryFor(root, profile), environment);
+        // Raw absence is used only for the bootstrap conflict check. ListBindings
+        // first verifies profile membership; publication never falls back.
+        if (!File.Exists(path)) return ImmutableArray<DeploymentBinding>.Empty;
+        return Read(path, profile, environment).Bindings.ToImmutableArray();
     });
 
-    private static T Require<T>(Fin<T> value) => value.Match(
-        Succ: v => v, Fail: e => throw new InvalidDataException(e.ToString()));
+    private static EnvironmentConfiguration Read(string path, ProfileName profile, DeploymentEnvironment environment)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var data = JsonSerializer.Deserialize<StoredEnvironment>(stream)
+            ?? throw new InvalidDataException("Empty environment configuration.");
+        if (data.Environment != environment.Value || data.Applications is null)
+            throw new InvalidDataException("Environment configuration does not match its storage key.");
+        var bindings = data.Applications.Select(b => Require(DeploymentBinding.Transform(new(profile, environment,
+            Require(ApplicationResourceReference.Transform(new(b.Resource))),
+            Require(IisApplicationReference.Transform(new(b.Site, b.VirtualPath))),
+            Require(ApplicationBaseAddress.Transform(new(b.BaseAddress))),
+            Require(WindowsInstallDirectory.Transform(new(b.PhysicalPath))),
+            Require(IisApplicationPoolReference.Transform(new(b.ApplicationPool))))))).ToImmutableArray();
+        return Require(EnvironmentConfiguration.Transform(new(profile, environment, bindings)));
+    }
 
-    private sealed record StoredBinding(string Resource, string Site, string VirtualPath, string BaseAddress);
+    private sealed record StoredEnvironment(string Environment, StoredBinding[] Applications);
+    private sealed record StoredBinding(string Resource, string Site, string VirtualPath, string BaseAddress,
+        string PhysicalPath, string ApplicationPool);
 }

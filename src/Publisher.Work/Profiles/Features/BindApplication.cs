@@ -20,7 +20,8 @@ public sealed class BindApplication : Feature<BindApplication, BindApplication.A
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
-        from _ in GetProfile.Get(new(request.Binding.Profile)).RunIO(alg)
+        from profile in GetProfile.Get(new(request.Binding.Profile)).RunIO(alg)
+        from _ in profile.Profile.RequireEnvironment(request.Binding.Environment)
         from created in alg.TryBind(request.Binding)
         from result in created ? Fin.Succ(NewResponse(request.Binding))
             : Fin.Fail<Response>(Error.New("An environment binding already exists for this resource."))

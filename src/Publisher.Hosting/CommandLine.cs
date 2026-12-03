@@ -22,7 +22,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -35,7 +35,7 @@ public static class CommandLine
         }
 
         int Fail(string message) { error.WriteLine(message); return 2; }
-        int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}"); return 0; }
+        int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}\t{string.Join(",", p.Environments.Select(e => e.Value))}"); return 0; }
         if (args.Length >= 7 && args[0] == "lab" && args[1] == "bootstrap")
         {
             var flags = args.Skip(7).ToArray();
@@ -54,7 +54,7 @@ public static class CommandLine
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var request = from name in ProfileName.Transform(new(args[2]))
                               from repository in RepositoryReference.Transform(new(args[3]))
-                              from profile in Profile.Transform(new(name, repository))
+                              from profile in Profile.Transform(new(name, repository, [DeploymentEnvironment.Staging]))
                               from tag in PublicationTag.Transform(new(args[4]))
                               from destination in WindowsInstallDirectory.Transform(new(args[5]))
                               from first in LaboratoryPort.Transform(new(port))
@@ -284,16 +284,21 @@ public static class CommandLine
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var algebra = new FileProfileRegistry(root).CreateAlgebra();
 
-                if (args is ["profile", "create", var rawName, var rawRepo])
+                if (args.Length >= 4 && args[1] == "create")
                 {
                     // Parse independently so both input errors are visible.
-                    var name = ProfileName.Transform(new(rawName));
-                    var repo = RepositoryReference.Transform(new(rawRepo));
+                    var name = ProfileName.Transform(new(args[2]));
+                    var repo = RepositoryReference.Transform(new(args[3]));
                     var errors = new List<string>();
                     name.Match(Succ: _ => 0, Fail: e => { errors.Add(e.ToString()); return 0; });
                     repo.Match(Succ: _ => 0, Fail: e => { errors.Add(e.ToString()); return 0; });
+                    var environments = System.Collections.Immutable.ImmutableArray.CreateBuilder<DeploymentEnvironment>();
+                    foreach (var rawEnvironment in args.Skip(4))
+                        DeploymentEnvironment.Transform(new(rawEnvironment)).Match(
+                            Succ: e => { environments.Add(e); return 0; },
+                            Fail: e => { errors.Add(e.ToString()); return 0; });
                     if (errors.Count != 0) return Fail(string.Join(Environment.NewLine, errors));
-                    var profile = from n in name from r in repo from p in Profile.Transform(new(n, r)) select p;
+                    var profile = from n in name from r in repo from p in Profile.Transform(new(n, r, environments.ToImmutable())) select p;
                     return profile.Match(
                         Succ: p => CreateProfile.Get(new(p)).Run(algebra).Match(Succ: r => Print(r.Profile), Fail: e => Fail(e.ToString())),
                         Fail: e => Fail(e.ToString()));
@@ -305,14 +310,16 @@ public static class CommandLine
                         Fail: e => Fail(e.ToString()));
 
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(algebra);
-                if (args is ["profile", "bind", var profileName, var environment, var resource, var site, var virtualPath, var baseAddress])
+                if (args is ["profile", "bind", var profileName, var environment, var resource, var site, var virtualPath, var baseAddress, var physicalPath, var applicationPool])
                 {
                     var binding = from p in ProfileName.Transform(new(profileName))
                                   from env in DeploymentEnvironment.Transform(new(environment))
                                   from r in ApplicationResourceReference.Transform(new(resource))
                                   from iis in IisApplicationReference.Transform(new(site, virtualPath))
                                   from address in ApplicationBaseAddress.Transform(new(baseAddress))
-                                  from accepted in DeploymentBinding.Transform(new(p, env, r, iis, address))
+                                  from destination in WindowsInstallDirectory.Transform(new(physicalPath))
+                                  from pool in IisApplicationPoolReference.Transform(new(applicationPool))
+                                  from accepted in DeploymentBinding.Transform(new(p, env, r, iis, address, destination, pool))
                                   select accepted;
                     return binding.Match(
                         Succ: b => BindApplication.Get(new(b)).Run(bindings).Match(
@@ -330,7 +337,7 @@ public static class CommandLine
                         Succ: r =>
                         {
                             foreach (var b in r.Bindings)
-                                output.WriteLine($"{b.Resource.Value}\t{b.Application.SiteName}\t{b.Application.VirtualPath}\t{b.Address.Value}");
+                                output.WriteLine($"{b.Resource.Value}\t{b.Application.SiteName}\t{b.Application.VirtualPath}\t{b.Address.Value}\t{b.Destination.Value}\t{b.Pool.Value}");
                             return 0;
                         }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
                 }

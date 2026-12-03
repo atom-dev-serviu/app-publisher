@@ -26,8 +26,8 @@ public sealed class PlanInitialInstallation : Feature<PlanInitialInstallation, P
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
-        from source in InspectTaggedComposition.Get(new(request.Profile, request.Tag)).RunIO(alg)
         from bindings in ListBindings.Get(new(request.Profile, request.Environment)).RunIO(alg)
+        from source in InspectTaggedComposition.Get(new(request.Profile, request.Tag)).RunIO(alg)
         from accepted in DeploymentBindingSet.Transform(new(request.Profile, request.Environment, source.Composition.Topology, bindings.Bindings))
         from observation in alg.Observe(accepted)
         from plan in InitialInstallationCandidate.Transform(new(source.Composition, accepted, observation))

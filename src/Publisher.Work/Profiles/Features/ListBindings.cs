@@ -23,7 +23,8 @@ public sealed class ListBindings : Feature<ListBindings, ListBindings.Algebra, L
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
-        from _ in GetProfile.Get(new(request.Profile)).RunIO(alg)
+        from profile in GetProfile.Get(new(request.Profile)).RunIO(alg)
+        from _ in profile.Profile.RequireEnvironment(request.Environment)
         from bindings in alg.List(request.Profile, request.Environment)
         select NewResponse(bindings);
 }

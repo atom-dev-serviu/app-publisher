@@ -24,8 +24,12 @@ public sealed record DeploymentBindingSet : DiscreteSpace<DeploymentBindingSet>,
     {
         if (input.Profile is null || input.Environment is null || input.Topology is null || input.Bindings.IsDefault)
             return Error.New("Incomplete operational binding set.");
-        if (input.Bindings.Any(b => b is null || b.Profile != input.Profile || b.Environment != input.Environment))
-            return Error.New("Binding profile/environment differs from the requested installation.");
+        return EnvironmentConfiguration.Transform(new(input.Profile, input.Environment, input.Bindings))
+            .Bind(_ => RequireCoverage(input));
+    }
+
+    private static Fin<DeploymentBindingSet> RequireCoverage(Input input)
+    {
         var expected = input.Topology.Applications.Select(a => a.Resource).ToHashSet();
         var actual = input.Bindings.Select(b => b.Resource).ToArray();
         if (actual.Distinct().Count() != actual.Length || !expected.SetEquals(actual))

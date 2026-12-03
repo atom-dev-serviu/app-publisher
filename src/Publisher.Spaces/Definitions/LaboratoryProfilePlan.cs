@@ -32,6 +32,8 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
     {
         if (input.Profile is null || input.Composition is null || input.Root is null || input.FirstPort is null)
             return Error.New("Laboratory profile, verified Composition, new root and first port are required.");
+        if (input.Profile.Environments.Count() != 1 || !input.Profile.Environments.Any(e => e == DeploymentEnvironment.Staging))
+            return Error.New("Laboratory bootstrap requires a Staging-only profile.");
         if (input.Profile.Repository != input.Composition.Version.Repository)
             return Error.New("Laboratory profile and verified source refer to different repositories.");
         if (input.Root.Value[3..].Split('\\').Any(p => p.Any(c => c is '~' or '[' or ']' or '`') || IsDeviceName(p)))
@@ -56,7 +58,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
                 from pool in IisApplicationPoolReference.Transform(new(name))
                 from address in ApplicationBaseAddress.Transform(new($"http://127.0.0.1:{port}/"))
                 from directory in WindowsInstallDirectory.Transform(new(path))
-                from binding in DeploymentBinding.Transform(new(input.Profile.Name, DeploymentEnvironment.Staging, application.Resource, iis, address))
+                from binding in DeploymentBinding.Transform(new(input.Profile.Name, DeploymentEnvironment.Staging, application.Resource, iis, address, directory, pool))
                 from accepted in PlannedApplication.Transform(new(application, binding, directory, pool))
                 select accepted;
             target.Match(Succ: v => { targets.Add(v); return true; },

@@ -26,6 +26,8 @@ public sealed class PrepareComposition : Feature<PrepareComposition, PrepareComp
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
+        from profile in Publisher.Work.Profiles.Features.GetProfile.Get(new(request.Profile)).RunIO(alg)
+        from _ in profile.Profile.RequireEnvironment(request.Environment)
         from resolved in ResolvePublicationTag.Get(new(request.Profile, request.Tag)).RunIO(alg)
         from observed in alg.Acquire(resolved.Version)
         from workspace in PreparationWorkspace.Transform(new(resolved.Version, observed))

@@ -24,7 +24,8 @@ public sealed record PlannedApplication : DiscreteSpace<PlannedApplication>, Tra
 
     public static Fin<PlannedApplication> Transform(Input input) =>
         input.Application is null || input.Binding is null || input.Destination is null || input.Pool is null ||
-        input.Application.Resource != input.Binding.Resource
+        input.Application.Resource != input.Binding.Resource ||
+        input.Destination != input.Binding.Destination || input.Pool != input.Binding.Pool
             ? Error.New("Planned application does not correspond to its operational binding.")
             : new PlannedApplication(input);
 }

@@ -58,9 +58,12 @@ public sealed record InitialInstallationCandidate : DiscreteSpace<InitialInstall
             var roots = input.Observation.VirtualDirectories.Where(v => v.Name.Equals(expectedVdir, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (roots.Length != 1 || !roots[0].PhysicalPath.Equals(target.PhysicalPath, StringComparison.OrdinalIgnoreCase))
             { errors.Add(resource.Value + ": root virtual directory evidence is inconsistent."); continue; }
+            if (!binding.Destination.Value.Equals(target.PhysicalPath, StringComparison.OrdinalIgnoreCase) ||
+                !binding.Pool.Value.Equals(target.ApplicationPool, StringComparison.OrdinalIgnoreCase))
+            { errors.Add(resource.Value + ": observed physical directory or pool differs from the authorized profile."); continue; }
             var planned = from destination in WindowsInstallDirectory.Transform(new(target.PhysicalPath))
                           from pool in IisApplicationPoolReference.Transform(new(target.ApplicationPool))
-                          from accepted in PlannedApplication.Transform(new(app, binding, destination, pool))
+                          from accepted in PlannedApplication.Transform(new(app, binding, binding.Destination, binding.Pool))
                           select accepted;
             planned.Match(Succ: p => { applications.Add(p); return true; },
                 Fail: e => { errors.Add($"{resource.Value}: {e}"); return false; });

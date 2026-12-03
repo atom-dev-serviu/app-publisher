@@ -6,66 +6,89 @@ using Publisher.Work.Profiles;
 
 namespace Publisher.Grounding;
 
-// A registration is stored as an immutable file. Create is non-overwriting.
-// Only semantic registration data are serialized, not environment variables or credentials.
+// The profile manifest and its selected environment files are created together.
+// An old registration without explicit authorized destinations cannot be adopted implicitly.
 public sealed class FileProfileRegistry
 {
     private readonly string root;
     public FileProfileRegistry(string directory) => root = Path.GetFullPath(directory);
     public ProfileAlgebra CreateAlgebra() => new(TryCreate, Find, List);
 
-    private string PathFor(ProfileName name) => Path.Combine(root, $"profile-{name.Value}.json");
+    internal static string DirectoryFor(string root, ProfileName name) => Path.Combine(Path.GetFullPath(root), "profile-" + name.Value);
+    private string LegacyPath(ProfileName name) => Path.Combine(root, $"profile-{name.Value}.json");
+    private void RejectLegacy(ProfileName name)
+    {
+        if (File.Exists(LegacyPath(name))) throw new InvalidDataException("Legacy profile requires explicit recreation or migration with authorized environments and destinations.");
+    }
 
     private IO<bool> TryCreate(Profile profile) => IO.lift(() =>
     {
+        RejectLegacy(profile.Name);
         Directory.CreateDirectory(root);
-        var destination = PathFor(profile.Name);
-        var temp = Path.Combine(root, $".profile-{Guid.NewGuid():N}.tmp");
+        var destination = DirectoryFor(root, profile.Name);
+        if (Directory.Exists(destination) || File.Exists(destination)) return false;
+        var temp = Path.Combine(root, ".profile-" + Guid.NewGuid().ToString("N") + ".tmp");
+        Directory.CreateDirectory(temp);
         try
         {
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, new StoredProfile(profile.Name.Value, profile.Repository.Value));
-                stream.Flush(flushToDisk: true);
-            }
-            try { File.Move(temp, destination); }
-            catch (IOException) when (File.Exists(destination)) { return false; }
+            WriteNew(Path.Combine(temp, "profile.json"), new StoredProfile(profile.Name.Value, profile.Repository.Value,
+                profile.Environments.Select(e => e.Value).ToArray()));
+            foreach (var env in profile.Environments) FileBindingRegistry.Initialize(temp, env);
+            try { Directory.Move(temp, destination); }
+            catch (IOException) when (Directory.Exists(destination) || File.Exists(destination)) { return false; }
             return true;
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
     });
 
     private IO<Option<Profile>> Find(ProfileName name) => IO.lift(() =>
-        File.Exists(PathFor(name))
-            ? LanguageExt.Prelude.Some(Read(PathFor(name), name))
-            : Option<Profile>.None);
+    {
+        RejectLegacy(name);
+        var directory = DirectoryFor(root, name);
+        return Directory.Exists(directory) ? LanguageExt.Prelude.Some(Read(directory, name)) : Option<Profile>.None;
+    });
 
     private IO<ImmutableArray<Profile>> List() => IO.lift(() =>
     {
         if (!Directory.Exists(root)) return ImmutableArray<Profile>.Empty;
+        if (Directory.EnumerateFiles(root, "profile-*.json").Any())
+            throw new InvalidDataException("Legacy profiles require explicit migration or recreation.");
         var result = ImmutableArray.CreateBuilder<Profile>();
-        foreach (var path in Directory.EnumerateFiles(root, "profile-*.json").OrderBy(p => p, StringComparer.Ordinal))
+        foreach (var directory in Directory.EnumerateDirectories(root, "profile-*").OrderBy(p => p, StringComparer.Ordinal))
         {
-            var file = Path.GetFileNameWithoutExtension(path);
-            var name = Require(ProfileName.Transform(new(file["profile-".Length..])));
-            result.Add(Read(path, name));
+            var name = Require(ProfileName.Transform(new(Path.GetFileName(directory)["profile-".Length..])));
+            result.Add(Read(directory, name));
         }
         return result.ToImmutable();
     });
 
-    private static Profile Read(string path, ProfileName expected)
+    private static Profile Read(string directory, ProfileName expected)
     {
-        using var stream = File.OpenRead(path);
-        var raw = JsonSerializer.Deserialize<StoredProfile>(stream)
-            ?? throw new InvalidDataException("Empty profile registration.");
+        using var stream = File.OpenRead(Path.Combine(directory, "profile.json"));
+        var raw = JsonSerializer.Deserialize<StoredProfile>(stream) ?? throw new InvalidDataException("Empty profile manifest.");
         var name = Require(ProfileName.Transform(new(raw.Name)));
         var repository = Require(RepositoryReference.Transform(new(raw.Repository)));
-        if (name != expected) throw new InvalidDataException("Profile name does not match its storage key.");
-        return Require(Profile.Transform(new(name, repository)));
+        if (name != expected || raw.Environments is null) throw new InvalidDataException("Invalid profile manifest or storage key.");
+        var profile = Require(Profile.Transform(new(name, repository,
+            raw.Environments.Select(e => Require(DeploymentEnvironment.Transform(new(e)))).ToImmutableArray())));
+        foreach (var env in DeploymentEnvironment.All)
+        {
+            bool declared = profile.Environments.Any(e => e == env);
+            if (File.Exists(FileBindingRegistry.PathFor(directory, env)) != declared)
+                throw new InvalidDataException("Declared environments do not match the profile's environment files.");
+        }
+        return profile;
     }
 
-    private static T Require<T>(Fin<T> value) => value.Match(
+    internal static void WriteNew<T>(string path, T value)
+    {
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        JsonSerializer.Serialize(stream, value, new JsonSerializerOptions { WriteIndented = true });
+        stream.Flush(flushToDisk: true);
+    }
+
+    internal static T Require<T>(Fin<T> value) => value.Match(
         Succ: v => v, Fail: e => throw new InvalidDataException(e.ToString()));
 
-    private sealed record StoredProfile(string Name, string Repository);
+    private sealed record StoredProfile(string Name, string Repository, string[] Environments);
 }
