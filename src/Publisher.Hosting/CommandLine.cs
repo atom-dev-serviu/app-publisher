@@ -13,6 +13,8 @@ using Publisher.Work.Preparation;
 using Publisher.Work.Preparation.Features;
 using Publisher.Work.Laboratory;
 using Publisher.Work.Laboratory.Features;
+using Publisher.Work.Prerequisites;
+using Publisher.Work.Prerequisites.Features;
 
 namespace Publisher.Hosting;
 
@@ -23,7 +25,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | database check DATABASE --sql-connection-stdin | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -37,6 +39,45 @@ public static class CommandLine
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}\t{string.Join(",", p.Environments.Select(e => e.Value))}"); return 0; }
+        if (args is ["database", "check", var databaseName, "--sql-connection-stdin"])
+        {
+            return SqlDatabaseReference.Transform(new(databaseName)).Match(Succ: database =>
+            {
+                var secret = ReadSecret(input, "SQL connection string (hidden): ");
+                if (string.IsNullOrWhiteSpace(secret) || secret.Any(char.IsControl))
+                    return Fail("An explicit SQL connection string is required.");
+                var checkedDatabase = CheckInitialDatabase.Get(new(database)).Run(
+                    new DatabasePrerequisiteAlgebra(new SqlInitialStateInspector(secret).Observe));
+                secret = null;
+                return checkedDatabase.Match(
+                    Succ: r => { output.WriteLine($"Initial empty database metadata observed: {r.Database.Database.Value} (ID {r.Database.ObservedDatabaseId}). No SQL mutation performed. Not publication authorization."); return 0; },
+                    Fail: e => Fail(e.ToString()));
+            }, Fail: e => Fail(e.ToString()));
+        }
+        if (args.Length is 5 or 6 && args[0] == "host" && args[1] == "check")
+        {
+            if (args.Length == 6 && args[5] != "--github-token-stdin") return Fail("Only --github-token-stdin is accepted.");
+            string? token = args.Length == 6 ? ReadSecret(input) : null;
+            if (args.Length == 6 && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var planning = new PlanningAlgebra(inspect, bindings, new IisEnvironmentInspector().Observe);
+                var runtime = new HostPrerequisiteAlgebra(planning, new IisHostPrerequisiteInspector().Observe);
+                var request = from p in ProfileName.Transform(new(args[2]))
+                              from tag in PublicationTag.Transform(new(args[3]))
+                              from env in DeploymentEnvironment.Transform(new(args[4]))
+                              select new CheckHostPrerequisites.Request(p, tag, env);
+                return request.Match(Succ: req => CheckHostPrerequisites.Get(req).Run(runtime).Match(
+                    Succ: r => { output.WriteLine($"Host prerequisites observed for {r.Evidence.Plan.Applications.Count()} applications. No IIS or SQL changes. Application runtime compatibility and external configuration remain prerequisites."); return 0; },
+                    Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Host preflight failed. Check the profile, Git access, IIS and local permissions."); }
+        }
         if (args.Length >= 6 && args[0] == "profile" && args[1] == "generate")
         {
             var flags = args.Skip(6).ToArray();
@@ -413,10 +454,10 @@ public static class CommandLine
 
     // A caller may pipe the secret, or an operator may type it without terminal echo.
     // Never accept a credential as a literal command-line argument.
-    private static string? ReadSecret(TextReader? input)
+    private static string? ReadSecret(TextReader? input, string prompt = "GitHub token (hidden): ")
     {
         if (input is not null || Console.IsInputRedirected) return (input ?? Console.In).ReadLine();
-        Console.Error.Write("GitHub token (hidden): ");
+        Console.Error.Write(prompt);
         var characters = new List<char>();
         try
         {

@@ -148,6 +148,7 @@ public sealed class LaboratoryTests
             {
                 Assert.Equal("Stopped", RunAppCmd("list", "site", target.Binding.Application.SiteName, "/text:state"));
                 Assert.Empty(Directory.EnumerateFileSystemEntries(target.Destination.Value));
+                Assert.True(WindowsDirectoryAccess.CanMaterialize(target.Destination.Value));
             });
             Assert.True(BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
             Assert.True(BootstrapLaboratoryProfile.Get(new(conflict)).Run(runtime).Match(Succ: _ => false, Fail: _ => true));

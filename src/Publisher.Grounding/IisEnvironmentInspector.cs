@@ -62,8 +62,8 @@ public sealed class IisEnvironmentInspector
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
     }
 
-    private static string[] Lines(string value) => value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    private static string Run(string executable, string[] arguments)
+    internal static string[] Lines(string value) => value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    internal static string Run(string executable, string[] arguments)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true,
             RedirectStandardError = true, CreateNoWindow = true };

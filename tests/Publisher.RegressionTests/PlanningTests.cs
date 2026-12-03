@@ -64,6 +64,23 @@ public sealed class PlanningTests
     }
 
     [Fact]
+    public void Host_preflight_requires_module_runtime_permissions_and_exact_target_coverage()
+    {
+        var c = Composition();
+        var set = Success(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, Bindings())));
+        var plan = Success(InitialInstallationCandidate.Transform(new(c, set, Observe())));
+        var facts = new HostPrerequisiteObservation(true, true, true, true,
+            [new("service-a", true, true, true, true), new("product-b", true, true, true, true)]);
+        Assert.True(HostPrerequisites.Transform(new(plan, facts)).Match(Succ: _ => true, Fail: _ => false));
+        foreach (var bad in new[] { facts with { IsElevated = false }, facts with { NetCoreRuntime10 = false },
+            facts with { AspNetCoreRuntime10 = false }, facts with { AspNetCoreModuleRegistered = false },
+            facts with { Targets = facts.Targets.RemoveAt(0) },
+            facts with { Targets = facts.Targets.SetItem(0, facts.Targets[0] with { PublisherDirectoryAccess = false }) },
+            facts with { Targets = facts.Targets.SetItem(0, facts.Targets[0] with { Is64BitPool = false }) } })
+            Assert.True(HostPrerequisites.Transform(new(plan, bad)).Match(Succ: _ => false, Fail: _ => true));
+    }
+
+    [Fact]
     public void Staged_installation_requires_unchanged_targets_artifacts_and_aggregate_capacity()
     {
         var c = Composition();
