@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -294,10 +294,13 @@ public static class CommandLine
                     return Fail("Coordinated local IIS publication requires an interactive terminal for owner configuration confirmation. Use --absolve-iis-status for file-only publication.");
                 flags = flags.Where(f => f != "--apply").ToArray();
             }
-            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            if (!TryPreparationFlags(flags, allowIisAbsolution: true, out flags, out var feeds))
+                return Fail("Invalid preparation flags. Use --github-token-stdin, --absolve-iis-status and repeatable --nuget-credentials-stdin SOURCE (unique source names).");
             bool absolve = flags.Contains("--absolve-iis-status");
             string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
             if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required on stdin.");
+            using var nuget = ReadNuGetCredentials(feeds, input);
+            if (nuget is null) return Fail("Invalid or missing NuGet credentials.");
             if (absolve) error.WriteLine(IisWarning);
             try
             {
@@ -308,7 +311,7 @@ public static class CommandLine
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var registry = new PreparationWorkspaceRegistry(token);
-                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: publish);
+                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: publish, nugetCredentials: nuget);
                 var preparation = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
                 var runtime = new StagingAlgebra(planning, preparation, builder.ObserveArtifacts);
                 var request = from p in ProfileName.Transform(new(args[1]))
@@ -380,13 +383,15 @@ public static class CommandLine
             }
             catch (Exception) { return CheckFailure("Staging failed. Check the profile, sources, build and IIS prerequisites.", absolve); }
         }
-        if (args.Length is 4 or 5 && args[0] == "prepare")
+        if (args.Length >= 4 && args[0] == "prepare")
         {
-            if (args.Length == 5 && args[4] != "--github-token-stdin")
-                return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? ReadSecret(input) : null;
-            if (args.Length == 5 && !ValidSecret(token))
+            if (!TryPreparationFlags(args.Skip(4).ToArray(), allowIisAbsolution: false, out var flags, out var feeds))
+                return Fail("Invalid preparation flags. Use --github-token-stdin and repeatable --nuget-credentials-stdin SOURCE (unique source names).");
+            string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
+            if (flags.Contains("--github-token-stdin") && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
+            using var nuget = ReadNuGetCredentials(feeds, input);
+            if (nuget is null) return Fail("Invalid or missing NuGet credentials.");
             try
             {
                 var root = profileDirectory ?? Path.Combine(
@@ -394,7 +399,7 @@ public static class CommandLine
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
                 var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
                 var registry = new PreparationWorkspaceRegistry(token);
-                var builder = new DotnetArtifactBuilder(registry);
+                var builder = new DotnetArtifactBuilder(registry, nugetCredentials: nuget);
                 var runtime = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
                 var request = from p in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
@@ -591,6 +596,55 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
+    private static bool TryPreparationFlags(string[] arguments, bool allowIisAbsolution,
+        out string[] flags, out string[] feeds)
+    {
+        var ordinary = new List<string>();
+        var sources = new List<string>();
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        flags = [];
+        feeds = [];
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            var flag = arguments[i];
+            if (flag == "--nuget-credentials-stdin")
+            {
+                if (++i >= arguments.Length || !NuGetBuildCredentials.ValidSource(arguments[i]) || !seen.Add(arguments[i]))
+                    return false;
+                sources.Add(arguments[i]);
+            }
+            else if (flag == "--github-token-stdin" || (allowIisAbsolution && flag == "--absolve-iis-status"))
+                ordinary.Add(flag);
+            else return false;
+        }
+        if (!ValidIisFlags(ordinary.ToArray())) return false;
+        flags = ordinary.ToArray();
+        feeds = sources.ToArray();
+        return true;
+    }
+
+    private static NuGetBuildCredentials? ReadNuGetCredentials(string[] sources, TextReader? input)
+    {
+        var credentials = new NuGetBuildCredentials();
+        bool complete = false;
+        try
+        {
+            foreach (var source in sources)
+            {
+                var username = ReadSecret(input, $"NuGet {source} username (hidden): ");
+                if (!NuGetBuildCredentials.ValidValue(username)) return null;
+                var password = ReadSecret(input, $"NuGet {source} password/token (hidden): ");
+                if (!credentials.TryAdd(source, username, password)) return null;
+            }
+            complete = true;
+            return credentials;
+        }
+        finally
+        {
+            if (!complete) credentials.Dispose();
+        }
+    }
+
     private static bool ValidIisFlags(string[] flags) =>
         flags.All(f => f is "--github-token-stdin" or "--absolve-iis-status") &&
         flags.Distinct(StringComparer.Ordinal).Count() == flags.Length;
