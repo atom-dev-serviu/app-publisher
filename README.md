@@ -12,6 +12,8 @@ dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publishe
 dotnet artifacts/publisher/app-publisher.dll --help
 ```
 
+The successful Windows verification job uploads a framework-dependent laboratory package, `app-publisher-windows-lab`, including the executable, its dependencies and a source/run/file-hash inventory. Download from the corresponding Actions run and extract the whole archive. This is an unsigned test artifact, not a release or deployment certificate. It is uploaded only after the Windows/IIS tests pass and retained for seven days.
+
 Requires .NET 10 SDK and Git for source operations. All Publisher build dependencies resolve from NuGet.org; no organizational feed or credentials are required. Target builds may require separately provisioned NuGet access. The CI uses synthetic repositories and applications, never private sources or target credentials.
 
 ## Current CLI

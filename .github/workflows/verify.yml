@@ -18,6 +18,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Validate embedded PowerShell syntax
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $scripts = @(Get-ChildItem src/Publisher.Grounding -Filter '*.ps1' -File) + @(Get-ChildItem tests/fixtures -Filter '*.ps1' -File)
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -ne 0) {
+              throw "PowerShell syntax validation failed: $($script.Name): $($errors[0].Message)"
+            }
+          }
       - run: dotnet restore Publisher.sln --configfile NuGet.Config
       - run: dotnet build Publisher.sln -c Release --no-restore
       - run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
@@ -31,3 +44,39 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests -ExecuteApplications
+      - name: Prepare verified Windows laboratory package
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $root = (Resolve-Path artifacts/publisher).Path
+          $exe = Join-Path $root 'app-publisher.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Windows apphost missing.' }
+          if (-not [Environment]::Is64BitProcess) { throw 'Expected x64 Windows packaging runner.' }
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'Published executable smoke check failed.' }
+          $commit = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Source revision unavailable.' }
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse | Sort-Object FullName | ForEach-Object {
+            [ordered]@{
+              path = $_.FullName.Substring($root.Length + 1).Replace('\','/')
+              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              length = $_.Length
+            }
+          })
+          $build = [ordered]@{
+            format = 1
+            sourceCommit = $commit
+            runId = $env:GITHUB_RUN_ID
+            target = 'Windows x64, framework-dependent .NET 10'
+            purpose = 'Laboratory verification only; not a release or deployment certificate'
+            files = $files
+          }
+          $build | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'publisher-build.json') -Encoding UTF8
+      - name: Upload verified Windows laboratory package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-publisher-windows-lab
+          path: artifacts/publisher/
+          if-no-files-found: error
+          retention-days: 7

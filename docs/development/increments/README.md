@@ -28,7 +28,8 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [06B](06b-owner-configuration-handoff.md) | Coordinated local IIS CLI with explicit owner-managed appsettings handoff | [Verified real IIS](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47083771321) |
 | [07B](07b-interrupted-attempt-diagnostics.md) | Read-only listing and diagnosis of unresolved attempts; no automatic crash recovery | [Verified](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47084025611) |
 | [06C](06c-local-https.md) | Local HTTPS using an existing trusted certificate, including laboratory bootstrap | CI pending |
-| 08 | Actual Landing local laboratory | Source candidate draft (private PR #37); actual tags and local installation pending |
+| 08 | Actual Landing local laboratory | Source candidate and operator guide prepared; actual tags and local installation pending |
+| 08A | Windows CI laboratory package with revision/file inventory | CI pending |
 
 The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.
 
