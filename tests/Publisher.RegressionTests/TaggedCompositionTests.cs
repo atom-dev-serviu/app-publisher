@@ -57,7 +57,7 @@ public sealed class TaggedCompositionTests
             File.WriteAllText(manifest, """{"participants":{"services/service":"v1.0.0.0-preview.1"}}""");
             Commit(root, "valid");
             Git(root, "tag", "-a", "v1.0.0.0-preview.1", "-m", "composition");
-            var map = new Dictionary<string, string> { ["example/composition"] = root, ["example/service-a"] = serviceA, ["example/service-b"] = serviceB, ["example/shared"] = shared };
+            var map = new Dictionary<string, string> { ["example/composition"] = root, ["example/service"] = service, ["example/shared"] = shared };
             var version = Resolve(root, "v1.0.0.0-preview.1");
             var observation = TaggedCompositionInspector.InspectFixture(version, map);
             var accepted = Success(VersionedComposition.Transform(new(version, observation)));
