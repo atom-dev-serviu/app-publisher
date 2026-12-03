@@ -21,7 +21,12 @@ public sealed class FileProfileRegistry
         if (File.Exists(LegacyPath(name))) throw new InvalidDataException("Legacy profile requires explicit recreation or migration with authorized environments and destinations.");
     }
 
-    private IO<bool> TryCreate(Profile profile) => IO.lift(() =>
+    public GeneratedProfileRegistryAlgebra CreateGenerationAlgebra() =>
+        new(generated => IO.lift(() => Create(generated.Profile, generated)));
+
+    private IO<bool> TryCreate(Profile profile) => IO.lift(() => Create(profile, null));
+
+    private bool Create(Profile profile, GeneratedProfile? generated)
     {
         RejectLegacy(profile.Name);
         Directory.CreateDirectory(root);
@@ -33,13 +38,17 @@ public sealed class FileProfileRegistry
         {
             WriteNew(Path.Combine(temp, "profile.json"), new StoredProfile(profile.Name.Value, profile.Repository.Value,
                 profile.Environments.Select(e => e.Value).ToArray()));
-            foreach (var env in profile.Environments) FileBindingRegistry.Initialize(temp, env);
+            foreach (var env in profile.Environments)
+            {
+                if (generated is null) FileBindingRegistry.Initialize(temp, env);
+                else FileBindingRegistry.Initialize(temp, env, generated.Environments.Single(s => s.Environment == env).Bindings);
+            }
             try { Directory.Move(temp, destination); }
             catch (IOException) when (Directory.Exists(destination) || File.Exists(destination)) { return false; }
             return true;
         }
         finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
-    });
+    }
 
     private IO<Option<Profile>> Find(ProfileName name) => IO.lift(() =>
     {

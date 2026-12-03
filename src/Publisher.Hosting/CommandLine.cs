@@ -2,6 +2,7 @@ using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Profiles.Features;
+using Publisher.Work.Profiles;
 using Publisher.Work.Sources;
 using Publisher.Work.Compositions;
 using Publisher.Work.Compositions.Features;
@@ -22,7 +23,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -36,6 +37,48 @@ public static class CommandLine
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}\t{string.Join(",", p.Environments.Select(e => e.Value))}"); return 0; }
+        if (args.Length >= 6 && args[0] == "profile" && args[1] == "generate")
+        {
+            var flags = args.Skip(6).ToArray();
+            if (flags.Any(f => f is not ("--apply" or "--github-token-stdin")) ||
+                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
+                return Fail("Only --apply and --github-token-stdin are accepted, each at most once.");
+            try
+            {
+                var config = ProfileGenerationFile.Read(args[5]);
+                var request = from name in ProfileName.Transform(new(args[2]))
+                              from repository in RepositoryReference.Transform(new(args[3]))
+                              from tag in PublicationTag.Transform(new(args[4]))
+                              select new GenerateProfile.Request(name, repository, tag, config);
+                return request.Match(Succ: req =>
+                {
+                    bool authenticated = flags.Contains("--github-token-stdin");
+                    string? token = authenticated ? ReadSecret(input) : null;
+                    if (authenticated && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+                    var generated = GenerateFromSource(req, token);
+                    token = null;
+                    return generated.Match(Succ: response =>
+                    {
+                        var proposed = response.Profile;
+                        output.WriteLine($"Verified source: {proposed.Composition.Version.Repository.Value} {proposed.Composition.Version.Tag.Value} {proposed.Composition.Version.TargetObject.Value}");
+                        foreach (var set in proposed.Environments)
+                            foreach (var binding in set.Bindings)
+                                output.WriteLine($"{set.Environment.Value}\t{binding.Resource.Value}\t{binding.Application.SiteName}\t{binding.Application.VirtualPath}\t{binding.Address.Value}\t{binding.Destination.Value}\t{binding.Pool.Value}");
+                        if (!flags.Contains("--apply"))
+                        {
+                            output.WriteLine("Preview only. No profile or IIS resources created.");
+                            return 0;
+                        }
+                        var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "AppPublisher", "profiles");
+                        return RegisterGeneratedProfile.Get(new(proposed)).Run(new FileProfileRegistry(root).CreateGenerationAlgebra()).Match(
+                            Succ: _ => { output.WriteLine("Complete profile registered. IIS is unchanged."); return 0; },
+                            Fail: e => Fail(e.ToString()));
+                    }, Fail: e => Fail(e.ToString()));
+                }, Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Profile generation failed. Check the configuration file, source and profile storage."); }
+        }
         if (args.Length >= 7 && args[0] == "lab" && args[1] == "bootstrap")
         {
             var flags = args.Skip(7).ToArray();
@@ -353,6 +396,12 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
+    private static Fin<GenerateProfile.Response> GenerateFromSource(GenerateProfile.Request request, string? token)
+    {
+        var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
+        return GenerateProfile.Get(request).Run(new ProfileGenerationAlgebra(source));
+    }
+
     private static Fin<PlanLaboratoryProfile.Response> PlanLaboratoryFromSource(PlanLaboratoryProfile.Request request, string? token)
     {
         var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);

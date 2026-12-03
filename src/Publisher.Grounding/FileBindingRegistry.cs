@@ -17,6 +17,13 @@ public sealed class FileBindingRegistry(string root)
     internal static void Initialize(string directory, DeploymentEnvironment environment) =>
         WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, []));
 
+    internal static void Initialize(string directory, DeploymentEnvironment environment, IEnumerable<DeploymentBinding> bindings) =>
+        WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, bindings.Select(ToStored).ToArray()));
+
+    private static StoredBinding ToStored(DeploymentBinding b) =>
+        new(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
+            b.Address.Value, b.Destination.Value, b.Pool.Value);
+
     private IO<bool> TryBind(DeploymentBinding binding) => IO.lift(() =>
     {
         var directory = DirectoryFor(root, binding.Profile);
@@ -31,9 +38,7 @@ public sealed class FileBindingRegistry(string root)
         var temp = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            WriteNew(temp, new StoredEnvironment(next.Environment.Value, next.Bindings.Select(b =>
-                new StoredBinding(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
-                    b.Address.Value, b.Destination.Value, b.Pool.Value)).ToArray()));
+            WriteNew(temp, new StoredEnvironment(next.Environment.Value, next.Bindings.Select(ToStored).ToArray()));
             File.Move(temp, destination, overwrite: true);
             return true;
         }
