@@ -1,4 +1,9 @@
 using System.Diagnostics;
+using System.Collections.Immutable;
+using Publisher.Work.Preparation;
+using Publisher.Work.Preparation.Features;
+using Publisher.Work.Profiles;
+using Publisher.Work.Sources;
 using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
@@ -67,6 +72,115 @@ public sealed class TaggedCompositionTests
         }
         finally
         {
+            foreach (var file in fixture.EnumerateFiles("*", SearchOption.AllDirectories))
+                file.Attributes &= ~FileAttributes.ReadOnly;
+            fixture.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Real_dotnet_preparation_requires_every_application_to_publish(bool failSecond)
+    {
+        var fixture = Directory.CreateTempSubdirectory("publisher-build-");
+        PreparationWorkspaceRegistry? registry = null;
+        try
+        {
+            var service = CreateRepo(fixture.FullName, "service");
+            foreach (var name in new[] { "A", "B" })
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(service, name)).FullName;
+                File.WriteAllText(Path.Combine(dir, name + ".Hosting.csproj"), """
+                    <Project Sdk="Microsoft.NET.Sdk.Web">
+                      <PropertyGroup>
+                        <TargetFramework>net10.0</TargetFramework>
+                        <ImplicitUsings>enable</ImplicitUsings>
+                      </PropertyGroup>
+                    </Project>
+                    """);
+                File.WriteAllText(Path.Combine(dir, "Program.cs"), failSecond && name == "B"
+                    ? "this is not valid C#;"
+                    : """
+                      var app = WebApplication.CreateBuilder(args).Build();
+                      app.MapGet("/healthz", () => Results.Ok());
+                      app.Run();
+                      """);
+            }
+            var serviceCommit = Commit(service, "apps");
+            Git(service, "tag", "v0.1");
+
+            var root = CreateRepo(fixture.FullName, "composition");
+            Directory.CreateDirectory(Path.Combine(root, "AppHost"));
+            File.WriteAllText(Path.Combine(root, "AppHost", "AppHost.csproj"), """
+                <Project Sdk="Aspire.AppHost.Sdk/13.6.5"><ItemGroup>
+                  <ProjectReference Include="../services/service/A/A.Hosting.csproj" />
+                  <ProjectReference Include="../services/service/B/B.Hosting.csproj" />
+                </ItemGroup></Project>
+                """);
+            File.WriteAllText(Path.Combine(root, "AppHost", "AppHost.cs"), """
+                using Projects;
+                var builder = DistributedApplication.CreateBuilder(args);
+                var a = builder.AddProject<A_Hosting>("app-a").WithHttpHealthCheck("/healthz");
+                builder.AddProject<B_Hosting>("app-b").WaitFor(a).WithHttpHealthCheck("/healthz");
+                builder.Build().Run();
+                """);
+            File.WriteAllText(Path.Combine(root, "NuGet.Config"), """
+                <configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>
+                """);
+            AddLink(root, "services/service", "example/service", serviceCommit);
+            File.WriteAllText(Path.Combine(root, "publication-tags.json"), """{"participants":{"services/service":"v0.1"}}""");
+            Commit(root, "composition");
+            Git(root, "tag", "v0.1");
+
+            registry = PreparationWorkspaceRegistry.ForFixture(new Dictionary<string, string>
+            {
+                ["example/composition"] = root, ["example/service"] = service
+            });
+            var builder = new DotnetArtifactBuilder(registry);
+            var nameValue = Success(ProfileName.Transform(new("example")));
+            var repo = Success(RepositoryReference.Transform(new("example/composition")));
+            var profile = Success(Profile.Transform(new(nameValue, repo)));
+            var profiles = new ProfileAlgebra(_ => IO.lift(() => false),
+                _ => IO.lift(() => LanguageExt.Prelude.Some(profile)),
+                () => IO.lift(() => ImmutableArray.Create(profile)));
+            var sources = new SourceAlgebra(profiles, _ => IO.lift(() => GitTagReader.ReadLocalRepository(root)));
+            string? workspace = null;
+            var runtime = new PreparationAlgebra(sources,
+                v => registry.Acquire(v).Map(obs => { workspace = obs.Directory; return obs; }),
+                builder.Restore, builder.Build, builder.Publish);
+            var outcome = PrepareComposition.Get(new(nameValue, Success(PublicationTag.Transform(new("v0.1"))),
+                DeploymentEnvironment.Staging)).Run(runtime);
+            Assert.NotNull(workspace);
+            var aDirectory = Path.Combine(workspace!, "artifacts", "app-a");
+            var bDirectory = Path.Combine(workspace!, "artifacts", "app-b");
+            if (failSecond)
+            {
+                var error = outcome.Match(Succ: _ => throw new InvalidOperationException("Invalid build accepted."), Fail: e => e.ToString());
+                Assert.Contains("build failed for app-b", error);
+                Assert.True(File.Exists(Path.Combine(aDirectory, "A.Hosting.dll")));
+                Assert.False(Directory.Exists(bDirectory));
+            }
+            else
+            {
+                var prepared = Success(outcome).Preparation;
+                Assert.Equal(2, prepared.Applications.Count());
+                Assert.True(File.Exists(Path.Combine(aDirectory, "A.Hosting.dll")));
+                Assert.True(File.Exists(Path.Combine(bDirectory, "B.Hosting.dll")));
+                foreach (var artifact in new[] { aDirectory, bDirectory })
+                {
+                    var config = File.ReadAllText(Path.Combine(artifact, "web.config"));
+                    Assert.Contains("ASPNETCORE_ENVIRONMENT", config);
+                    Assert.Contains("Staging", config);
+                }
+            }
+            registry.DeleteOwnedWorkspaces();
+            Assert.False(Directory.Exists(workspace));
+            registry = null;
+        }
+        finally
+        {
+            registry?.DeleteOwnedWorkspaces();
             foreach (var file in fixture.EnumerateFiles("*", SearchOption.AllDirectories))
                 file.Attributes &= ~FileAttributes.ReadOnly;
             fixture.Delete(recursive: true);
