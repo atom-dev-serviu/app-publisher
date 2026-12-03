@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
+using VSlices.Spaces;
 using Publisher.Work.Preparation.Features;
 using Publisher.Work.Publications.Features;
 
