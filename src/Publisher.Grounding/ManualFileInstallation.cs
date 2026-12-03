@@ -1,6 +1,7 @@
 using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Publications;
+using Publisher.Work.Prerequisites.Features;
 
 namespace Publisher.Grounding;
 
@@ -27,7 +28,7 @@ public sealed class ManualFileInstallation(PreparationWorkspaceRegistry registry
         var current = new PhysicalDestinationInspector().Observe(stage.Plan.Bindings).Run();
         var artifacts = new DotnetArtifactBuilder(registry).ObserveArtifacts(stage.Preparation).Run();
         _ = FileProfileRegistry.Require(StagedInitialInstallation.Transform(new(stage.Plan, stage.Preparation, current, artifacts)));
-        _ = FileProfileRegistry.Require(HostPrerequisites.Transform(new(stage.Plan, new IisHostPrerequisiteInspector().Observe(stage.Plan).Run())));
+        _ = FileProfileRegistry.Require(CheckStagedPrerequisites.Get(new(stage)).Run(new StagedPrerequisiteInspector().CreateAlgebra()));
         foreach (var app in stage.Plan.Applications)
         {
             if (new[] { stage.Preparation.Workspace.Directory.Value, profileRoot, journalRoot }

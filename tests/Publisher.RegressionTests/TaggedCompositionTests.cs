@@ -229,6 +229,17 @@ public sealed class TaggedCompositionTests
             {
                 var prepared = Success(outcome).Preparation;
                 Assert.Equal(2, prepared.Applications.Count());
+                foreach (var application in prepared.Applications)
+                {
+                    var requirements = DotnetArtifactRuntimeInspector.ReadApplication(application);
+                    Assert.Equal("net10.0", requirements.TargetFramework);
+                    Assert.Equal(2, requirements.Frameworks.Length);
+                }
+                if (OperatingSystem.IsWindows())
+                {
+                    var evidence = new DotnetArtifactRuntimeInspector().Observe(prepared).Run();
+                    Assert.Equal(4, Success(ArtifactRuntimeCompatibility.Transform(new(prepared, evidence))).Selections.Count());
+                }
                 var declaration = registry.ReadOperationalConfiguration(prepared.Workspace).Run();
                 Assert.Equal(2, declaration.Applications.Length);
                 // An altered working-tree declaration cannot replace the captured Git blob.

@@ -17,3 +17,10 @@ public sealed class HostPrerequisiteAlgebra(PlanInitialInstallation.Algebra plan
     public IO<IisEnvironmentObservation> Observe(DeploymentBindingSet bindings) => planning.Observe(bindings);
     public IO<HostPrerequisiteObservation> ObserveHost(InitialInstallationCandidate plan) => observeHost(plan);
 }
+
+public sealed class StagedPrerequisiteAlgebra(Func<InitialInstallationCandidate, IO<HostPrerequisiteObservation>> host,
+    Func<PreparedComposition, IO<ArtifactRuntimeObservation>> runtimeObservation) : CheckStagedPrerequisites.Algebra
+{
+    public IO<HostPrerequisiteObservation> ObserveHost(InitialInstallationCandidate plan) => host(plan);
+    public IO<ArtifactRuntimeObservation> ObserveRuntime(PreparedComposition preparation) => runtimeObservation(preparation);
+}

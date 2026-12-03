@@ -275,6 +275,12 @@ public static class CommandLine
                     {
                         output.WriteLine(absolve ? "Plan and complete artifacts matched; authorized physical destinations rechecked, IIS unverified." : "Plan and complete artifacts matched; current IIS target evidence rechecked.");
                         output.WriteLine("Workspace: " + r.Stage.Preparation.Workspace.Directory.Value);
+                        var prerequisites = CheckStagedPrerequisites.Get(new(r.Stage)).Run(new StagedPrerequisiteInspector().CreateAlgebra());
+                        if (prerequisites.IsFail)
+                            return CheckFailure(prerequisites.Match(Succ: _ => "", Fail: e => e.ToString()), absolve);
+                        var compatible = prerequisites.Match(Succ: x => x.Runtime, Fail: _ => throw new InvalidOperationException());
+                        foreach (var selected in compatible.Selections)
+                            output.WriteLine($"{selected.Resource.Value}: {selected.Framework} {selected.Required} -> observed {selected.Available}");
                         if (publish)
                         {
                             var journalRoot = profileDirectory is null
@@ -299,7 +305,7 @@ public static class CommandLine
                             }
                             finally { Console.CancelKeyPress -= cancel; }
                         }
-                        output.WriteLine("No deployment performed or authorized. External configuration, hosting runtime and permissions remain prerequisites. SQL is the environment owner's responsibility.");
+                        output.WriteLine("No deployment performed or authorized. Staged host/runtime and directory-access checks passed. SQL and effective configuration are the environment owner's responsibility.");
                         return 0;
                     }, Fail: e => CheckFailure(e.ToString(), absolve)), Fail: e => Fail(e.ToString()));
             }

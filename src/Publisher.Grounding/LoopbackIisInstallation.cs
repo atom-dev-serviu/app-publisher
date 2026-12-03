@@ -5,6 +5,7 @@ using System.Text.Json;
 using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Publications;
+using Publisher.Work.Prerequisites.Features;
 
 namespace Publisher.Grounding;
 
@@ -33,8 +34,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
         var current = new IisEnvironmentInspector().Observe(stage.Plan.Bindings).Run();
         var artifacts = new DotnetArtifactBuilder(registry).ObserveArtifacts(stage.Preparation).Run();
         _ = Require(StagedInitialInstallation.Transform(new(stage.Plan, stage.Preparation, current, artifacts)));
-        var host = new IisHostPrerequisiteInspector().Observe(stage.Plan).Run();
-        _ = Require(HostPrerequisites.Transform(new(stage.Plan, host)));
+        _ = Require(CheckStagedPrerequisites.Get(new(stage)).Run(new StagedPrerequisiteInspector().CreateAlgebra()));
         foreach (var target in stage.Plan.Applications)
         {
             RequireSite(target, stopped: true);

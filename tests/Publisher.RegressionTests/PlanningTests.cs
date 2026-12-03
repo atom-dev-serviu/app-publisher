@@ -160,6 +160,45 @@ public sealed class PlanningTests
     }
 
     [Fact]
+    public void Runtime_compatibility_covers_every_artifact_and_requires_compatible_patch()
+    {
+        var stage = JournalStage();
+        var preparation = stage.Preparation;
+        var apps = preparation.Applications.Select(a => new ApplicationRuntimeObservation(a.Application.Resource.Value,
+            "Hosting.dll", "net10.0", false, [new("Microsoft.NETCore.App", "10.0.3"), new("Microsoft.AspNetCore.App", "10.0.3")])).ToImmutableArray();
+        var observation = new ArtifactRuntimeObservation(preparation.Workspace.Id.Value, true, apps,
+            [new("Microsoft.NETCore.App", "10.0.4"), new("Microsoft.AspNetCore.App", "10.0.5"),
+                new("Microsoft.NETCore.App", "10.0.2"), new("Microsoft.AspNetCore.App", "10.0.99-preview.1")]);
+        var accepted = Success(ArtifactRuntimeCompatibility.Transform(new(preparation, observation)));
+        Assert.Equal(4, accepted.Selections.Count());
+        Assert.All(accepted.Selections, f => Assert.True(f.Available >= f.Required));
+        Assert.Equal(accepted, Success(ArtifactRuntimeCompatibility.Transform(new(preparation,
+            observation with { Installed = observation.Installed.Reverse().ToImmutableArray(), Applications = apps.Reverse().ToImmutableArray() }))));
+        foreach (var bad in new[] {
+            observation with { X64Host = false },
+            observation with { WorkspaceId = Guid.NewGuid() },
+            observation with { Applications = apps.RemoveAt(0) },
+            observation with { Applications = apps.SetItem(0, apps[0] with { EntryAssembly = "Unrelated.dll" }) },
+            observation with { Applications = apps.SetItem(0, apps[0] with { ExactVersionOnly = true }) },
+            observation with { Applications = apps.SetItem(0, apps[0] with { TargetFramework = "net9.0" }) },
+            observation with { Installed = [new("Microsoft.NETCore.App", "10.0.2"), new("Microsoft.AspNetCore.App", "10.0.2")] },
+            observation with { Installed = [new("Microsoft.NETCore.App", "11.0.0"), new("Microsoft.AspNetCore.App", "11.0.0")] },
+            observation with { Installed = [new("Microsoft.NETCore.App", "10.0.4")] }
+        }) Assert.True(ArtifactRuntimeCompatibility.Transform(new(preparation, bad)).IsFail);
+        var host = new HostPrerequisiteObservation(true, true, true, true,
+            [new("service-a", true, true, true, true), new("product-b", true, true, true, true)]);
+        int calls = 0;
+        var runtime = new StagedPrerequisiteAlgebra(_ => IO.lift(() => host), _ => IO.lift(() => { calls++; return observation; }));
+        var check = CheckStagedPrerequisites.Get(new(stage));
+        Assert.Equal(0, calls);
+        Success(check.Run(runtime));
+        Assert.Equal(1, calls);
+        Assert.True(check.Run(new StagedPrerequisiteAlgebra(_ => IO.lift(() => host with { AspNetCoreModuleRegistered = false }),
+            _ => IO.lift(() => { calls++; return observation; }))).IsFail);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void Configuration_declaration_accepts_only_null_shapes_and_complete_application_coverage()
     {
         var stage = JournalStage();
