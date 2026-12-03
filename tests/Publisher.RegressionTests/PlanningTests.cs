@@ -5,6 +5,8 @@ using Publisher.Spaces.Evidence;
 using Publisher.Grounding;
 using Publisher.Work.Publications.Features;
 using Publisher.Work.Publications;
+using Publisher.Work.Prerequisites;
+using Publisher.Work.Prerequisites.Features;
 using VSlices.Spaces;
 
 namespace Publisher.RegressionTests;
@@ -127,6 +129,50 @@ public sealed class PlanningTests
             workspace.Composition.Topology.Applications.Select(a => Success(PreparedApplication.Transform(new(workspace,
                 a, DeploymentEnvironment.Staging, artifacts.Single(f => f.Resource == a.Resource.Value))))).ToImmutableArray())));
         return Success(StagedInitialInstallation.Transform(new(plan, prepared, facts, artifacts)));
+    }
+
+    private static OperationalConfigurationDeclaration ConfigurationDeclaration() => new(1,
+        [new("service-a", ["Example__Shared"], [new("ApplyMigrationsOnStartup", "true")], [], ["ConnectionStrings__Database"]),
+         new("product-b", ["Example__Shared"], [], [new("Example__ServiceUrl", "service-a")], ["ConnectionStrings__Serviu"])],
+        [new([new("service-a", "Example__Shared"), new("product-b", "Example__Shared")])]);
+
+    [Fact]
+    public void Configuration_requires_complete_version_bound_declarations_and_observations()
+    {
+        var stage = JournalStage();
+        var declaration = ConfigurationDeclaration();
+        var contract = Success(OperationalConfigurationContract.Transform(new(stage.Plan.Composition, declaration)));
+        var reordered = Success(OperationalConfigurationContract.Transform(new(stage.Plan.Composition,
+            declaration with { Applications = declaration.Applications.Reverse().ToImmutableArray() })));
+        Assert.Equal(contract, reordered);
+        Assert.Equal(contract.GetHashCode(), reordered.GetHashCode());
+        Assert.Equal(2, contract.SqlConnectionCount);
+        foreach (var bad in new[] { declaration with { Format = 2 },
+            declaration with { Applications = declaration.Applications.RemoveAt(0) },
+            declaration with { Applications = declaration.Applications.SetItem(0, declaration.Applications[0] with { Required = ["Example__Shared", "example__shared"] }) },
+            declaration with { Applications = declaration.Applications.SetItem(0, declaration.Applications[0] with { Required = ["PATH"] }) },
+            declaration with { Applications = declaration.Applications.SetItem(1, declaration.Applications[1] with { Endpoints = [new("Example__ServiceUrl", "product-b")] }) },
+            declaration with { SharedValues = [new([new("service-a", "Example__Shared"), new("product-b", "Unknown")])] } })
+            Assert.True(OperationalConfigurationContract.Transform(new(stage.Plan.Composition, bad)).IsFail);
+
+        var evidence = new OperationalConfigurationObservation(stage.Preparation.Workspace.Id.Value,
+            stage.Plan.Composition.Version.TargetObject.Value, [new("service-a", true, true, true, true),
+            new("product-b", true, true, true, true)], true, 2, true);
+        Success(CheckedOperationalConfiguration.Transform(new(stage, contract, evidence)));
+        foreach (var bad in new[] { evidence with { WorkspaceId = Guid.NewGuid() }, evidence with { RootCommit = B },
+            evidence with { Applications = evidence.Applications.RemoveAt(0) }, evidence with { SharedValuesMatch = false },
+            evidence with { SqlConnectionsChecked = 1 }, evidence with { InitialSharedDatabaseVerified = false },
+            evidence with { Applications = evidence.Applications.SetItem(0, evidence.Applications[0] with { NoArtifactOverrides = false }) } })
+            Assert.True(CheckedOperationalConfiguration.Transform(new(stage, contract, bad)).IsFail);
+        int reads = 0, observes = 0;
+        var runtime = new OperationalConfigurationAlgebra(_ => IO.lift(() => { reads++; return declaration; }),
+            (_, _) => IO.lift(() => { observes++; return evidence; }));
+        var effect = CheckOperationalConfiguration.Get(new(stage));
+        Assert.Equal(0, reads);
+        Assert.Equal(0, observes);
+        Success(effect.Run(runtime));
+        Assert.Equal(1, reads);
+        Assert.Equal(1, observes);
     }
 
     [Fact]

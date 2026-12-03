@@ -1,0 +1,11 @@
+# 04C — Version-bound operational configuration
+
+## Authority and model
+
+The Composition owner declares the configuration required by the exact tagged version. The environment owner supplies runtime values outside Publisher. A prepared artifact, an empty SQL catalog, or an IIS path alone cannot authorize deployment. This provisional contract declares .NET configuration names, nonsecret exact literals, endpoints of discovered application dependencies, SQL connection-string names and equality requirements for shared required values. It is a declaration of the application's configuration provider, not proof that arbitrary application code obeys it.
+
+`publication-configuration.json` at the root is optional for inspection/staging, required for the new configuration check. Capture it from the verified Git blob before build; do not trust a mutable working-tree file after MSBuild. Strict JSON (format 1, exact fields, explicit arrays), exact application coverage, no duplicate names, only supported application variable names, declared dependency targets, and explicit connection strings for external SQL dependencies. A shared group references at least two distinct required settings. No credential values or credential hashes in the contract, profile or accepted evidence. Literal fields are exclusively nonsecret public requirements; the source owner must not put secrets there.
+
+OperationalConfigurationContract is immutable accepted source evidence with canonical ordering and structural equality. CheckedOperationalConfiguration binds evidence to the exact staged source and workspace, requires all applications, exact endpoint/public/shared requirements and SQL connection coverage. CheckOperationalConfiguration uses deferred capabilities to obtain contract and observe settings; failures use the normal Eff channel. Actual provider observation, runtime SQL verification and runtime compatibility will be connected in Grounding; no deploy command in this increment yet.
+
+The previous checkpoint passed 100/100 tests in Windows and Linux, including disposable healthy/unhealthy IIS, pre-start recovery and real SQL in [CI 47068179023](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47068179023).

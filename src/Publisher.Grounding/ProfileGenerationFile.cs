@@ -19,7 +19,7 @@ public static class ProfileGenerationFile
         }) ?? throw new InvalidDataException("Profile generation input is empty.");
     }
 
-    private static void RejectDuplicates(JsonElement element)
+    internal static void RejectDuplicates(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Object)
         {

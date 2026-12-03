@@ -26,6 +26,15 @@ public sealed class PreparationWorkspaceRegistry
         return new SourceWorkspaceObservation(id, checkout.Workspace.FullName, checkout.Observation);
     });
 
+    public IO<OperationalConfigurationDeclaration> ReadOperationalConfiguration(PreparationWorkspace workspace) => IO.lift(() =>
+    {
+        var checkout = RequireOwned(workspace);
+        if (checkout.Observation.RootCommit != workspace.Composition.Version.TargetObject.Value ||
+            checkout.ConfigurationJson is null)
+            throw new InvalidDataException("The staged version has no captured publication-configuration.json contract.");
+        return OperationalConfigurationFile.Parse(checkout.ConfigurationJson);
+    });
+
     internal TaggedCompositionInspector.OwnedCheckout RequireOwned(PreparationWorkspace workspace)
     {
         if (!owned.TryGetValue(workspace.Id.Value, out var checkout) || checkout.Workspace.FullName != workspace.Directory.Value)

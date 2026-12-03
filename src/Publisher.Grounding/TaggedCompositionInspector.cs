@@ -18,7 +18,7 @@ public sealed class TaggedCompositionInspector(string? token = null)
         IReadOnlyDictionary<string, string> repositories) =>
         InspectCore(version, r => Path.GetFullPath(repositories[r.Value]), null, true);
 
-    internal sealed record OwnedCheckout(DirectoryInfo Workspace, string SourceDirectory, VerifiedCompositionObservation Observation);
+    internal sealed record OwnedCheckout(DirectoryInfo Workspace, string SourceDirectory, VerifiedCompositionObservation Observation, string? ConfigurationJson);
 
     internal OwnedCheckout Acquire(ResolvedPublicationTag version) =>
         AcquireCore(version, r => $"https://github.com/{r.Value}.git", token, false);
@@ -109,8 +109,24 @@ public sealed class TaggedCompositionInspector(string? token = null)
                 participantTags.Add(new ParticipantTagObservation(path, tag.Value, found[0].ObjectId,
                     found[0].PeeledObjectId ?? found[0].ObjectId));
             }
+            // Capture the optional source-owner contract from the verified Git
+            // object before any target build code runs, not from a mutable checkout.
+            const string contractPath = "publication-configuration.json";
+            string? configuration = null;
+            var contractEntry = Git(root, "ls-tree", rootCommit, "--", contractPath).Trim();
+            if (contractEntry.Length != 0)
+            {
+                var tab = contractEntry.IndexOf('\t');
+                var metadata = tab < 0 ? [] : contractEntry[..tab].Split(' ');
+                if (metadata.Length != 3 || metadata[0] != "100644" || metadata[1] != "blob" ||
+                    contractEntry[(tab + 1)..] != contractPath ||
+                    !long.TryParse(Git(root, "cat-file", "-s", metadata[2]).Trim(), out long size) || size > 1024 * 1024)
+                    throw Invalid("Invalid versioned operational configuration contract.");
+                configuration = Git(root, "cat-file", "blob", metadata[2]);
+            }
             return new OwnedCheckout(workspace, root,
-                new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable()));
+                new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable()),
+                configuration);
         }
         catch { OwnedWorkspace.Delete(workspace); throw; }
     }
