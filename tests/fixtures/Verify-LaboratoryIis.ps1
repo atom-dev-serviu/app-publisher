@@ -33,12 +33,29 @@ if ($ExecuteApplications -and (-not (Test-Path -LiteralPath $module) -or -not ($
 Start-Service WAS
 Start-Service W3SVC
 $env:APP_PUBLISHER_TEST_IIS = 'true'
-if ($ExecuteApplications) { $env:APP_PUBLISHER_TEST_IIS_EXECUTION = 'true' }
+$certificate = $null
+$publicCertificate = $null
 try {
+    if ($ExecuteApplications) {
+        $env:APP_PUBLISHER_TEST_IIS_EXECUTION = 'true'
+        # Trust only the newly generated public certificate on this disposable runner.
+        # No private key is exported. Publisher itself never installs trust.
+        $certificate = New-SelfSignedCertificate -Type SSLServerAuthentication -DnsName 'localhost' -CertStoreLocation 'Cert:\LocalMachine\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -FriendlyName 'Disposable App Publisher TLS fixture'
+        $publicCertificate = Join-Path $env:RUNNER_TEMP ('publisher-tls-' + $certificate.Thumbprint + '.cer')
+        Export-Certificate -Cert $certificate -FilePath $publicCertificate | Out-Null
+        Import-Certificate -FilePath $publicCertificate -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+        $env:APP_PUBLISHER_TEST_TLS_THUMBPRINT = $certificate.Thumbprint
+    }
     & dotnet run --project $TestProject -c Release --no-build
     if ($LASTEXITCODE -ne 0) { throw 'IIS integration test run failed.' }
 } finally {
     Remove-Item Env:APP_PUBLISHER_TEST_IIS -ErrorAction SilentlyContinue
     Remove-Item Env:APP_PUBLISHER_TEST_IIS_EXECUTION -ErrorAction SilentlyContinue
+    Remove-Item Env:APP_PUBLISHER_TEST_TLS_THUMBPRINT -ErrorAction SilentlyContinue
+    if ($null -ne $certificate) {
+        Remove-Item -LiteralPath ('Cert:\LocalMachine\Root\' + $certificate.Thumbprint) -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath ('Cert:\LocalMachine\My\' + $certificate.Thumbprint) -DeleteKey -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $publicCertificate) { Remove-Item -LiteralPath $publicCertificate -ErrorAction SilentlyContinue }
 }
 exit 0

@@ -53,6 +53,32 @@ public sealed class LaboratoryTests
     }
 
     [Fact]
+    public void Https_layout_preserves_certificate_reference_and_uses_localhost()
+    {
+        var reference = Success(LocalHttpsCertificateReference.Transform(new(new string('a', 40))));
+        Assert.Equal(new string('A', 40), reference.Value);
+        Assert.Equal(reference, Success(LocalHttpsCertificateReference.Transform(new(new string('A', 40)))));
+        Assert.True(LocalHttpsCertificateReference.Transform(new("not-a-thumbprint")).IsFail);
+        var plan = Success(LaboratoryProfilePlan.Transform(new(Profile, Composition, Root,
+            Success(LaboratoryPort.Transform(new(5100))), LanguageExt.Prelude.Some(reference))));
+        Assert.NotEqual(Plan, plan);
+        Assert.Equal("https://localhost:5100/", plan.Targets.First().Binding.Address.Value);
+        Assert.Equal("https://localhost:5101/readyz", plan.Targets.Last().HealthAddress.AbsoluteUri);
+        Assert.All(plan.Targets, target => Assert.True(LoopbackIisInstallation.IsSupportedBase(new Uri(target.Binding.Address.Value))));
+    }
+
+    [Theory]
+    [InlineData("https://localhost:5000/", true)]
+    [InlineData("https://127.0.0.1:5000/", true)]
+    [InlineData("http://127.0.0.1:5000/", true)]
+    [InlineData("http://localhost:5000/", false)]
+    [InlineData("https://example.invalid:5000/", false)]
+    [InlineData("https://localhost:5000/path/", false)]
+    [InlineData("https://localhost:5000/?q=x", false)]
+    public void Local_coordinated_binding_boundary_is_explicit(string address, bool expected) =>
+        Assert.Equal(expected, LoopbackIisInstallation.IsSupportedBase(new Uri(address)));
+
+    [Fact]
     public void Rejects_port_overflow_and_reserved_root()
     {
         Assert.True(LaboratoryPort.Transform(new(80)).Match(Succ: _ => false, Fail: _ => true));

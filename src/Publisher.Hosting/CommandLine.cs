@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -34,7 +34,7 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: manual file publication and coordinated local loopback IIS installation with explicit owner configuration handoff. Other IIS layouts require manual mode.");
+            output.WriteLine("Status: manual file publication and coordinated local loopback IIS installation (HTTP or trusted HTTPS) with explicit owner configuration handoff. Other IIS layouts require manual mode.");
             return 0;
         }
 
@@ -172,9 +172,17 @@ public static class CommandLine
         if (args.Length >= 7 && args[0] == "lab" && args[1] == "bootstrap")
         {
             var flags = args.Skip(7).ToArray();
-            if (flags.Any(f => f is not ("--apply" or "--github-token-stdin")) ||
+            const string certificateFlag = "--https-certificate-thumbprint=";
+            var certificateFlags = flags.Where(f => f.StartsWith(certificateFlag, StringComparison.Ordinal)).ToArray();
+            if (certificateFlags.Length > 1 || flags.Any(f => f is not ("--apply" or "--github-token-stdin") &&
+                !f.StartsWith(certificateFlag, StringComparison.Ordinal)) ||
                 flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
-                return Fail("Only --apply and --github-token-stdin are accepted, each at most once.");
+                return Fail("Only --apply, --github-token-stdin and --https-certificate-thumbprint=THUMBPRINT are accepted, each at most once.");
+            var certificate = certificateFlags.Length == 0
+                ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
+                : LocalHttpsCertificateReference.Transform(new(certificateFlags[0][certificateFlag.Length..]))
+                    .Map(c => LanguageExt.Prelude.Some(c));
+            if (certificate.IsFail) return Fail(certificate.Match(Succ: _ => "", Fail: e => e.ToString()));
             bool apply = flags.Contains("--apply");
             bool authenticated = flags.Contains("--github-token-stdin");
             if (!int.TryParse(args[6], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port))
@@ -191,7 +199,8 @@ public static class CommandLine
                               from tag in PublicationTag.Transform(new(args[4]))
                               from destination in WindowsInstallDirectory.Transform(new(args[5]))
                               from first in LaboratoryPort.Transform(new(port))
-                              select new PlanLaboratoryProfile.Request(profile, tag, destination, first);
+                              from https in certificate
+                              select new PlanLaboratoryProfile.Request(profile, tag, destination, first, https);
                 return request.Match(Succ: req =>
                 {
                     string? token = authenticated ? ReadSecret(input) : null;
@@ -206,6 +215,7 @@ public static class CommandLine
                         output.WriteLine($"New local Staging laboratory profile: {plan.Profile.Name.Value}");
                         output.WriteLine($"Verified source: {plan.Composition.Version.Repository.Value} {plan.Composition.Version.Tag.Value} {plan.Composition.Version.TargetObject.Value}");
                         output.WriteLine("New root: " + plan.Root.Value);
+                        if (plan.HttpsCertificate.IsSome) output.WriteLine("HTTPS uses an existing owner-managed trusted localhost certificate; no trust or certificate installation.");
                         foreach (var target in plan.Targets)
                             output.WriteLine($"{target.Application.Resource.Value}\t{target.Binding.Application.SiteName}\t{target.Destination.Value}\t{target.Binding.Address.Value}");
                         if (!apply)

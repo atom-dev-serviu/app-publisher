@@ -22,12 +22,13 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [04B](04b-host-and-sql-prerequisites.md) | Read-only host observation; SQL observation withdrawn by operator | [Historical host/SQL verification](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062252676); current SQL responsibility external |
 | [04C](04c-operational-configuration.md) | Version-bound null-only appsettings templates; owner-managed runtime configuration supersedes IIS-variable observer | [Verified](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47079307051) |
 | [04D](04d-iis-status-absolution.md) | SQL inspection withdrawn; explicit manual IIS status mode and journaled file-only publication | [Verified Windows/Linux and real IIS/manual file fixtures](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47079307051) |
-| [04E](04e-artifact-runtime-compatibility.md) | Integrated staged host/runtime compatibility and destination access checks | CI pending |
+| [04E](04e-artifact-runtime-compatibility.md) | Integrated staged host/runtime compatibility and destination access checks | [Verified](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47083327295) |
 | [07A](07a-publication-journal.md) | Persistent attempt manifest, append-only semantic transitions and first-cut admission | [Verified Windows/Linux, real IIS and SQL](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062587603) |
 | [06A](06a-installation-execution.md) | Journaled execution, exact copy/verification, bounded pre-start recovery, isolated loopback startup and real HTTP checks | [Verified real disposable IIS installation, recovery and health](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47068179023); production Hosting not connected |
-| [06B](06b-owner-configuration-handoff.md) | Coordinated local IIS CLI with explicit owner-managed appsettings handoff | CI pending |
-| [07B](07b-interrupted-attempt-diagnostics.md) | Read-only listing and diagnosis of unresolved attempts; no automatic crash recovery | CI pending |
-| 08 | Actual Landing local laboratory | Pending |
+| [06B](06b-owner-configuration-handoff.md) | Coordinated local IIS CLI with explicit owner-managed appsettings handoff | [Verified real IIS](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47083771321) |
+| [07B](07b-interrupted-attempt-diagnostics.md) | Read-only listing and diagnosis of unresolved attempts; no automatic crash recovery | [Verified](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47084025611) |
+| [06C](06c-local-https.md) | Local HTTPS using an existing trusted certificate, including laboratory bootstrap | CI pending |
+| 08 | Actual Landing local laboratory | Source candidate draft (private PR #37); actual tags and local installation pending |
 
 The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.
 
@@ -42,4 +43,4 @@ The reports in each increment were recorded at the time of implementation; this 
 
 The stable tag syntax and precedence, explicit versioned participant-tag map, same-owner source restriction, non-overwriting profile storage, PAT via stdin, dedicated empty IIS destinations and external application configuration are realizations or conservative candidate restrictions, not new globally ratified scope requirements. Historical tag consistency is now checked within the local journal on admission; real IIS diagnostics and their execution-time integration, protected profile administration, application configuration, cancellation and recovery remain work.
 
-Current execution boundary: manual file publication verified; coordinated local loopback CLI and owner configuration handoff implemented, with new CI verification pending. General IIS layouts, exact current-runtime observations and actual Landing validation are not inferred from the synthetic fixture. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.
+Current execution boundary: manual file publication and coordinated local loopback HTTP CLI with owner configuration handoff verified; local HTTPS support implemented with new CI pending. General IIS layouts, exact current-runtime observations and actual Landing validation are not inferred from the synthetic fixture. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.

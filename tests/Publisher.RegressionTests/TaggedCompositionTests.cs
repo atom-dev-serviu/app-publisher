@@ -124,7 +124,8 @@ public sealed class TaggedCompositionTests
                       """
                     : """
                       var app = WebApplication.CreateBuilder(args).Build();
-                      app.MapGet("/healthz", () => app.Configuration["Example:Shared"] == "owner-managed-fixture"
+                      app.MapGet("/healthz", (HttpContext context) => app.Configuration["Example:Shared"] == "owner-managed-fixture"
+                          && (!app.Configuration.GetValue<bool>("Example:RequireHttps") || context.Request.IsHttps)
                           ? Results.Ok() : Results.StatusCode(503));
                       app.Run();
                       """);
@@ -156,8 +157,8 @@ public sealed class TaggedCompositionTests
                 {
                   "format":2,
                   "applications":[
-                    {"resource":"app-a","settings":{"Example":{"Shared":null,"Enabled":null}}},
-                    {"resource":"app-b","settings":{"Example":{"Shared":null,"Enabled":null,"ServiceUrl":null}}}
+                    {"resource":"app-a","settings":{"Example":{"Shared":null,"Enabled":null,"RequireHttps":null}}},
+                    {"resource":"app-b","settings":{"Example":{"Shared":null,"Enabled":null,"RequireHttps":null,"ServiceUrl":null}}}
                   ]
                 }
                 """);
@@ -326,8 +327,19 @@ public sealed class TaggedCompositionTests
             prepared.Workspace.Composition.Version.Repository, [DeploymentEnvironment.Staging])));
         var root = Success(WindowsInstallDirectory.Transform(new(Path.Combine(
             Environment.GetEnvironmentVariable("SystemDrive") + @"\", "inetpub", "app-exec-" + suffix))));
+        Option<LocalHttpsCertificateReference> certificate = Option<LocalHttpsCertificateReference>.None;
+        if (!unhealthy)
+        {
+            var thumbprint = Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_TLS_THUMBPRINT");
+            Assert.False(string.IsNullOrWhiteSpace(thumbprint));
+            var reference = Success(LocalHttpsCertificateReference.Transform(new(thumbprint!)));
+            LocalHttpsCertificateInspector.RequireTrusted(reference, "localhost");
+            Assert.Throws<InvalidOperationException>(() => LocalHttpsCertificateInspector.RequireTrusted(reference, "127.0.0.1"));
+            certificate = LanguageExt.Prelude.Some(reference);
+        }
         var lab = Success(LaboratoryProfilePlan.Transform(new(profile, prepared.Workspace.Composition, root,
-            Success(LaboratoryPort.Transform(new(42280))))));
+            Success(LaboratoryPort.Transform(new(42280))), certificate)));
+        Assert.All(lab.Targets, target => Assert.Equal(unhealthy ? "http" : "https", new Uri(target.Binding.Address.Value).Scheme));
         var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "inetsrv", "appcmd.exe");
         string Query(params string[] args) => IisEnvironmentInspector.Run(appcmd, args).Trim();
         var existingSites = Query("list", "site", "/text:SITE.NAME");
@@ -407,7 +419,9 @@ public sealed class TaggedCompositionTests
                         Assert.Equal("Stopped", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));
                         var settings = Path.Combine(target.Destination.Value, "appsettings.Staging.json");
                         Assert.Contains("\"Shared\": null", File.ReadAllText(settings));
-                        File.WriteAllText(settings, """{"Example":{"Shared":"owner-managed-fixture"}}""");
+                        File.WriteAllText(settings, unhealthy
+                            ? """{"Example":{"Shared":"owner-managed-fixture","RequireHttps":false}}"""
+                            : """{"Example":{"Shared":"owner-managed-fixture","RequireHttps":true}}""");
                     }
                     return LanguageExt.Prelude.unit;
                 }), healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)

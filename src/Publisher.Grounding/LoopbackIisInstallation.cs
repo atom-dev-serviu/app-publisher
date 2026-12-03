@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using LanguageExt;
@@ -10,7 +12,7 @@ using Publisher.Work.Prerequisites.Features;
 namespace Publisher.Grounding;
 
 // Coordinated first installation on explicitly authorized dedicated local
-// root sites. General IIS sub-applications, DNS and TLS remain unsupported.
+// root sites. Local HTTP and trusted HTTPS only; general IIS/DNS/SNI layouts remain unsupported.
 public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registry, string profileRoot, string journalRoot,
     Func<StagedInitialInstallation, IO<Unit>> confirmOwnerConfiguration,
     CancellationToken cancellation = default, TimeSpan? healthTimeout = null)
@@ -93,10 +95,7 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
     {
         RequireAccepted(target);
         RequireSite(target, stopped: false);
-        using var handler = new HttpClientHandler
-        {
-            AllowAutoRedirect = false, UseProxy = false, UseCookies = false, UseDefaultCredentials = false
-        };
+        using var handler = CreateHealthHandler(target.HealthAddress);
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < (healthTimeout ?? TimeSpan.FromSeconds(75)))
@@ -105,7 +104,9 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, target.HealthAddress);
-                using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+                request.Version = HttpVersion.Version11;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                using var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).GetAwaiter().GetResult();
                 if (response.StatusCode == HttpStatusCode.OK)
                 {
                     RequireSite(target, stopped: false, requireWorker: true);
@@ -119,6 +120,32 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
         }
         throw new InvalidOperationException("The planned local IIS health endpoint did not return HTTP 200.");
     });
+
+    internal static SocketsHttpHandler CreateHealthHandler(Uri address)
+    {
+        // Preserve the HTTPS host name for TLS validation while forcing TCP
+        // to the exact IPv4 loopback interface observed in IIS. No DNS/proxy
+        // redirection, alternate endpoint, certificate validation override or cookies.
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseProxy = false, UseCookies = false, Credentials = null,
+            ConnectCallback = async (context, token) =>
+            {
+                if (!context.DnsEndPoint.Host.Equals(address.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                    context.DnsEndPoint.Port != address.Port)
+                    throw new IOException("Health connection differs from the authorized local endpoint.");
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                try
+                {
+                    await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, address.Port), token);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch { socket.Dispose(); throw; }
+            }
+        };
+        handler.SslOptions.CertificateRevocationCheckMode = X509RevocationMode.Online;
+        return handler;
+    }
 
     private IO<Unit> Recover(StagedInitialInstallation stage) => IO.lift(() =>
     {
@@ -162,14 +189,18 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
     private static bool SafeName(string value) => value.Length is > 0 and <= 128 &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ' ');
 
+    internal static bool IsSupportedBase(Uri address) => address.IsAbsoluteUri && address.AbsolutePath == "/" &&
+        string.IsNullOrEmpty(address.UserInfo) && string.IsNullOrEmpty(address.Query) && string.IsNullOrEmpty(address.Fragment) &&
+        ((address.Scheme == "http" && address.Host == "127.0.0.1") ||
+         (address.Scheme == "https" && address.Host is "localhost" or "127.0.0.1"));
+
     internal static void RequireSite(PlannedApplication target, bool stopped, bool requireWorker = false)
     {
         var site = target.Binding.Application.SiteName;
         var pool = target.Pool.Value;
         var address = new Uri(target.Binding.Address.Value);
-        if (target.Binding.Application.VirtualPath != "/" || address.Scheme != "http" || address.Host != "127.0.0.1" ||
-            address.AbsolutePath != "/" || !SafeName(site) || !SafeName(pool))
-            throw new InvalidOperationException("Coordinated publication currently supports dedicated root sites with exact loopback HTTP bindings and simple IIS names. Use explicit manual mode for other layouts.");
+        if (target.Binding.Application.VirtualPath != "/" || !IsSupportedBase(address) || !SafeName(site) || !SafeName(pool))
+            throw new InvalidOperationException("Coordinated publication supports dedicated root sites with exact IPv4 loopback HTTP or trusted HTTPS bindings and simple IIS names. Use explicit manual mode for other layouts.");
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(target.Destination.Value);
         using var resource = typeof(LoopbackIisInstallation).Assembly.GetManifestResourceStream("Publisher.Grounding.VerifyIsolatedIisTarget.ps1")
             ?? throw new IOException("Embedded target observation is missing.");
@@ -185,7 +216,7 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
         var stderr = process.StandardError.ReadToEndAsync();
         process.StandardInput.Write(JsonSerializer.Serialize(new
         {
-            Site = site, Pool = pool, Path = target.Destination.Value, Port = address.Port,
+            Site = site, Pool = pool, Path = target.Destination.Value, Port = address.Port, Scheme = address.Scheme,
             Stopped = stopped, RequireWorker = requireWorker
         }));
         process.StandardInput.Close();
@@ -197,7 +228,11 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
         }
         string status = stdout.GetAwaiter().GetResult().Trim();
         string diagnostic = stderr.GetAwaiter().GetResult().Trim();
-        if (process.ExitCode != 0 || status != "IIS_TARGET_VERIFIED")
+        bool https = address.Scheme == "https";
+        const string successPrefix = "IIS_TARGET_VERIFIED";
+        bool recognized = https ? status.StartsWith(successPrefix + " ", StringComparison.Ordinal)
+            && status.Length == successPrefix.Length + 1 + 40 : status == successPrefix;
+        if (process.ExitCode != 0 || !recognized)
         {
             // The fixed script emits only stage labels. Never echo arbitrary process output.
             string[] stages = ["parse", "load IIS administration", "local configuration", "dedicated site and pool",
@@ -205,6 +240,8 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
             string phase = stages.FirstOrDefault(s => diagnostic == "IIS target observation failed: " + s) ?? "unknown";
             throw new IOException("IIS target observation failed at " + phase + ".");
         }
+        if (https)
+            LocalHttpsCertificateInspector.RequireTrusted(Require(LocalHttpsCertificateReference.Transform(new(status[(successPrefix.Length + 1)..]))), address.Host);
     }
 
     private static void StartObject(string type, string property, string name)

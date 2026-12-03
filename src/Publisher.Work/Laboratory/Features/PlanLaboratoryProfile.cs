@@ -10,7 +10,7 @@ public sealed class PlanLaboratoryProfile : Feature<PlanLaboratoryProfile, PlanL
     PlanLaboratoryProfile.Request, PlanLaboratoryProfile.Response>
 {
     public interface Algebra : InspectCompositionSource.Algebra;
-    public sealed record Request(Profile Profile, PublicationTag Tag, WindowsInstallDirectory Root, LaboratoryPort FirstPort);
+    public sealed record Request(Profile Profile, PublicationTag Tag, WindowsInstallDirectory Root, LaboratoryPort FirstPort, Option<LocalHttpsCertificateReference> HttpsCertificate = default);
     public sealed class Response
     {
         private Response(LaboratoryProfilePlan plan) => Plan = plan;
@@ -22,6 +22,6 @@ public sealed class PlanLaboratoryProfile : Feature<PlanLaboratoryProfile, PlanL
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
         from discovered in InspectCompositionSource.Get(new(request.Profile.Repository, request.Tag)).RunIO(alg)
-        from plan in LaboratoryProfilePlan.Transform(new(request.Profile, discovered.Composition, request.Root, request.FirstPort))
+        from plan in LaboratoryProfilePlan.Transform(new(request.Profile, discovered.Composition, request.Root, request.FirstPort, request.HttpsCertificate))
         select NewResponse(plan);
 }

@@ -9,7 +9,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
     Transformable<LaboratoryProfilePlan.Input, LaboratoryProfilePlan>
 {
     public readonly record struct Input(Profile Profile, VersionedComposition Composition,
-        WindowsInstallDirectory Root, LaboratoryPort FirstPort);
+        WindowsInstallDirectory Root, LaboratoryPort FirstPort, Option<LocalHttpsCertificateReference> HttpsCertificate = default);
 
     private LaboratoryProfilePlan(Input input, Seq<PlannedApplication> targets, DeploymentBindingSet bindings)
     {
@@ -17,6 +17,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
         Composition = input.Composition;
         Root = input.Root;
         FirstPort = input.FirstPort;
+        HttpsCertificate = input.HttpsCertificate;
         Targets = targets;
         Bindings = bindings;
     }
@@ -25,6 +26,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
     public VersionedComposition Composition { get; }
     public WindowsInstallDirectory Root { get; }
     public LaboratoryPort FirstPort { get; }
+    public Option<LocalHttpsCertificateReference> HttpsCertificate { get; }
     public Seq<PlannedApplication> Targets { get; }
     public DeploymentBindingSet Bindings { get; }
 
@@ -56,7 +58,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
             var target =
                 from iis in IisApplicationReference.Transform(new(name, "/"))
                 from pool in IisApplicationPoolReference.Transform(new(name))
-                from address in ApplicationBaseAddress.Transform(new($"http://127.0.0.1:{port}/"))
+                from address in ApplicationBaseAddress.Transform(new(input.HttpsCertificate.IsSome ? $"https://localhost:{port}/" : $"http://127.0.0.1:{port}/"))
                 from directory in WindowsInstallDirectory.Transform(new(path))
                 from binding in DeploymentBinding.Transform(new(input.Profile.Name, DeploymentEnvironment.Staging, application.Resource, iis, address, directory, pool))
                 from accepted in PlannedApplication.Transform(new(application, binding, directory, pool))

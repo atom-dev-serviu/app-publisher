@@ -14,6 +14,9 @@ public sealed class LaboratoryIisProvisioner
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("Laboratory IIS provisioning requires 64-bit Windows.");
+        plan.HttpsCertificate.Match(
+            Some: certificate => { LocalHttpsCertificateInspector.RequireTrusted(certificate, "localhost"); return true; },
+            None: () => true);
         var assembly = typeof(LaboratoryIisProvisioner).Assembly;
         using var stream = assembly.GetManifestResourceStream("Publisher.Grounding.ProvisionLaboratoryIis.ps1")
             ?? throw new InvalidOperationException("Embedded IIS provisioner is missing.");
@@ -35,6 +38,7 @@ public sealed class LaboratoryIisProvisioner
         process.StandardInput.Write(JsonSerializer.Serialize(new
         {
             Root = plan.Root.Value,
+            CertificateThumbprint = plan.HttpsCertificate.Match<string?>(Some: c => c.Value, None: () => null),
             Sites = plan.Targets.Select(t => new
             {
                 Name = t.Binding.Application.SiteName,
