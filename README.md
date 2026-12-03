@@ -31,6 +31,7 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `composition inspect-tag PROFILE TAG` | Verifies the tagged source, participant tags, recursive gitlinks and topology. |
 | `host check PROFILE TAG ENV [--github-token-stdin]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
 | `database check DATABASE --sql-connection-stdin` | Reads initial SQL catalog metadata using a hidden connection string with TLS certificate validation; never changes the database. |
+| `configuration check PROFILE TAG ENV [--github-token-stdin] [--sql-audit-stdin]` | Stages the exact source and checks declared IIS pool settings, dependencies and shared SQL catalog; no mutations. |
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
 | `plan PROFILE TAG ENV` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `prepare PROFILE TAG ENV` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
@@ -63,7 +64,7 @@ Old flat profile registrations are rejected instead of silently trusting observe
 
 ### Read-only prerequisites and journal
 
-See [host and SQL diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). The SQL catalog observation is independent of application settings and must not be mistaken for proof that the intended applications connect to that database. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. No real install command yet. Work now coordinates journaled installation effects, with a restricted [disposable IIS execution adapter](docs/development/increments/06a-installation-execution.md). This adapter is not exposed by the production CLI and does not configure application secrets or SQL.
+See [host and SQL diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). The standalone SQL check is independent of application settings. The new [configuration check](docs/development/increments/04c-operational-configuration.md) verifies the versioned declaration against actual pool settings and compares runtime SQL connections to an independently audited initial catalog. It is still preflight evidence, not arbitrary application behavior or migration-permission certification. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. No real install command yet. Work now coordinates journaled installation effects, with a restricted [disposable IIS execution adapter](docs/development/increments/06a-installation-execution.md). This adapter is not exposed by the production CLI and does not configure application secrets or SQL.
 
 ### Prepare a local IIS laboratory
 

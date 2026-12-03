@@ -7,6 +7,7 @@ using Publisher.Work.Preparation.Features;
 using Publisher.Work.Profiles;
 using Publisher.Work.Sources;
 using Publisher.Work.Publications.Features;
+using Publisher.Work.Prerequisites.Features;
 using LanguageExt;
 using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
@@ -123,7 +124,8 @@ public sealed class TaggedCompositionTests
                       """
                     : """
                       var app = WebApplication.CreateBuilder(args).Build();
-                      app.MapGet("/healthz", () => Results.Ok());
+                      app.MapGet("/healthz", () => app.Configuration["Example:Shared"] == "synthetic-configured-value"
+                          && app.Configuration["Example:Enabled"] == "true" ? Results.Ok() : Results.StatusCode(503));
                       app.Run();
                       """);
             }
@@ -150,6 +152,16 @@ public sealed class TaggedCompositionTests
                 """);
             AddLink(root, "services/service", "example/service", serviceCommit);
             File.WriteAllText(Path.Combine(root, "publication-tags.json"), """{"participants":{"services/service":"v0.1"}}""");
+            File.WriteAllText(Path.Combine(root, "publication-configuration.json"), """
+                {
+                  "format":1,
+                  "applications":[
+                    {"resource":"app-a","required":["Example__Shared"],"publicValues":[{"variable":"Example__Enabled","value":"true"}],"endpoints":[],"sqlConnections":[]},
+                    {"resource":"app-b","required":["Example__Shared"],"publicValues":[{"variable":"Example__Enabled","value":"true"}],"endpoints":[{"variable":"Example__ServiceUrl","target":"app-a"}],"sqlConnections":[]}
+                  ],
+                  "sharedValues":[{"members":[{"resource":"app-a","variable":"Example__Shared"},{"resource":"app-b","variable":"Example__Shared"}]}]
+                }
+                """);
             Commit(root, "composition");
             Git(root, "tag", "v0.1");
 
@@ -185,6 +197,11 @@ public sealed class TaggedCompositionTests
             {
                 var prepared = Success(outcome).Preparation;
                 Assert.Equal(2, prepared.Applications.Count());
+                var declaration = registry.ReadOperationalConfiguration(prepared.Workspace).Run();
+                Assert.Equal(2, declaration.Applications.Length);
+                // An altered working-tree declaration cannot replace the captured Git blob.
+                File.WriteAllText(Path.Combine(prepared.Workspace.Directory.Value, "source", "publication-configuration.json"), "{}");
+                Assert.Equal(2, registry.ReadOperationalConfiguration(prepared.Workspace).Run().Applications.Length);
                 Assert.True(File.Exists(Path.Combine(aDirectory, "A.Hosting.dll")));
                 Assert.True(File.Exists(Path.Combine(bDirectory, "B.Hosting.dll")));
                 foreach (var artifact in new[] { aDirectory, bDirectory })
@@ -239,6 +256,35 @@ public sealed class TaggedCompositionTests
             var observed = new IisEnvironmentInspector().Observe(lab.Bindings).Run();
             var plan = Success(InitialInstallationCandidate.Transform(new(lab.Composition, lab.Bindings, observed)));
             var stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
+            var config = new IisOperationalConfigurationInspector(registry);
+            Assert.True(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra()).IsFail);
+            foreach (var target in plan.Applications)
+            {
+                // Fixture-only public test values; no actual credentials in argv.
+                Query("set", "config", "-section:system.applicationHost/applicationPools",
+                    "/+[name='" + target.Pool.Value + "'].environmentVariables.[name='Example__Shared',value='synthetic-configured-value']", "/commit:apphost");
+                Query("set", "config", "-section:system.applicationHost/applicationPools",
+                    "/+[name='" + target.Pool.Value + "'].environmentVariables.[name='Example__Enabled',value='true']", "/commit:apphost");
+            }
+            var b = plan.Applications.Single(a => a.Application.Resource.Value == "app-b");
+            var a = plan.Applications.Single(a => a.Application.Resource.Value == "app-a");
+            Query("set", "config", "-section:system.applicationHost/applicationPools",
+                "/+[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__ServiceUrl',value='" + a.Binding.Address.Value + "']", "/commit:apphost");
+            var checkedConfig = Success(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra())).Configuration;
+            Assert.Equal(stage, checkedConfig.Stage);
+            Assert.DoesNotContain("synthetic-configured-value", checkedConfig.ToString());
+            // A source artifact cannot silently override the selected provider.
+            var artifact = stage.Preparation.Applications.First();
+            var webConfig = Path.Combine(artifact.Directory.Value, "web.config");
+            var originalBytes = File.ReadAllBytes(webConfig);
+            var originalConfig = File.ReadAllText(webConfig);
+            File.WriteAllText(webConfig, originalConfig.Replace("</environmentVariables>",
+                "<environmentVariable name=\"Example__Shared\" value=\"changed\" /></environmentVariables>"));
+            Assert.False(IisOperationalConfigurationInspector.NoArtifactOverrides(artifact));
+            Assert.True(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra()).IsFail);
+            File.WriteAllBytes(webConfig, originalBytes);
+            // Restore exact bytes; generated XML may have an encoding BOM.
+            Assert.True(IisOperationalConfigurationInspector.NoArtifactOverrides(artifact));
             var journal = new FilePublicationJournal(Path.Combine(fixture, "journal")).CreateAlgebra();
             PublicationAttemptId? cancelledId = null;
             var cancelJournal = new Publisher.Work.Publications.PublicationJournalAlgebra(journal.NewId, journal.Now,
@@ -252,7 +298,11 @@ public sealed class TaggedCompositionTests
             using var cancel = new CancellationTokenSource();
             var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(cancelJournal);
             var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(cancelJournal,
-                baseRuntime.Revalidate, (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
+                staged => IO.lift(() =>
+                {
+                    Success(CheckOperationalConfiguration.Get(new(staged)).Run(new IisOperationalConfigurationInspector(registry).CreateAlgebra()));
+                    return baseRuntime.Revalidate(staged).Run();
+                }), (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
                 {
                     if (target.Application.Resource == plan.Applications.Last().Application.Resource) cancel.Cancel();
                     return u;
@@ -286,8 +336,15 @@ public sealed class TaggedCompositionTests
                     if (written) attemptId = attempt.CurrentState.Id;
                     return written;
                 }), journal.Find, journal.TryAdvance);
-            var runtime = new LoopbackIisInstallation(registry, healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)
+            var grounded = new LoopbackIisInstallation(registry, healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)
                 .CreateAlgebra(trackedJournal);
+            var runtime = new Publisher.Work.Publications.InstallationExecutionAlgebra(trackedJournal,
+                staged => IO.lift(() =>
+                {
+                    Success(CheckOperationalConfiguration.Get(new(staged)).Run(new IisOperationalConfigurationInspector(registry).CreateAlgebra()));
+                    return grounded.Revalidate(staged).Run();
+                }), grounded.Copy, grounded.Start, grounded.VerifyHealth, grounded.RecoverBeforeStartup,
+                grounded.CleanupWorkspace, grounded.CancellationRequested);
             var result = ExecuteInitialInstallation.Get(new(stage)).Run(runtime);
             if (unhealthy)
             {

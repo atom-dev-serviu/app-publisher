@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | database check DATABASE --sql-connection-stdin | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | configuration check PROFILE TAG ENV [--github-token-stdin] [--sql-audit-stdin] | publication status ATTEMPT_ID | database check DATABASE --sql-connection-stdin | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -215,6 +215,49 @@ public static class CommandLine
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             { return Fail("Composition inspection failed: " + ex.Message); }
+        }
+        if (args.Length >= 5 && args[0] == "configuration" && args[1] == "check")
+        {
+            var flags = args.Skip(5).ToArray();
+            if (flags.Any(f => f is not ("--github-token-stdin" or "--sql-audit-stdin")) ||
+                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
+                return Fail("Only --github-token-stdin and --sql-audit-stdin are accepted once each.");
+            if (!OperatingSystem.IsWindows()) return Fail("Configuration check requires Windows IIS.");
+            var request = from p in ProfileName.Transform(new(args[2]))
+                          from tag in PublicationTag.Transform(new(args[3]))
+                          from env in DeploymentEnvironment.Transform(new(args[4]))
+                          select new StageInitialInstallation.Request(p, tag, env);
+            return request.Match(Succ: req =>
+            {
+                try
+                {
+                    string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
+                    if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+                    var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                    var registry = new PreparationWorkspaceRegistry(token);
+                    var staged = StageFromSource(req, root, token, registry);
+                    token = null;
+                    return staged.Match(Succ: response =>
+                    {
+                        // Read the audit credential only after source/build effects finish.
+                        // Do not export it in environment variables or CLI arguments.
+                        string? audit = flags.Contains("--sql-audit-stdin") ? ReadSecret(input, "SQL audit connection (hidden): ") : null;
+                        if (flags.Contains("--sql-audit-stdin") && (string.IsNullOrWhiteSpace(audit) || audit.Any(char.IsControl)))
+                            return Fail("A nonempty SQL audit connection is required.");
+                        var checkedConfig = CheckOperationalConfiguration.Get(new(response.Stage)).Run(
+                            new IisOperationalConfigurationInspector(registry, audit).CreateAlgebra());
+                        audit = null;
+                        return checkedConfig.Match(Succ: r =>
+                        {
+                            output.WriteLine($"Checked declared configuration for {r.Configuration.Contract.Applications.Count()} applications and {r.Configuration.Contract.SqlConnectionCount} SQL connections.");
+                            output.WriteLine("No IIS/SQL changes. This is configuration evidence, not publication authorization.");
+                            output.WriteLine("Owned diagnostic workspace: " + response.Stage.Preparation.Workspace.Directory.Value);
+                            return 0;
+                        }, Fail: _ => Fail("Configuration check failed. Inspect the versioned contract, required pool settings, artifact startup configuration and SQL audit connection. Values are not logged."));
+                    }, Fail: _ => Fail("Configuration staging failed. Verify the profile, source and build prerequisites."));
+                }
+                catch (Exception) { return Fail("Configuration check failed. No secret values are reported."); }
+            }, Fail: e => Fail(e.ToString()));
         }
         if (args.Length is 4 or 5 && args[0] == "stage")
         {
@@ -460,6 +503,19 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
+    private static Fin<StageInitialInstallation.Response> StageFromSource(StageInitialInstallation.Request request,
+        string root, string? token, PreparationWorkspaceRegistry registry)
+    {
+        var profiles = new FileProfileRegistry(root).CreateAlgebra();
+        var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+        var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+        var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+        var planning = new PlanningAlgebra(inspect, bindings, new IisEnvironmentInspector().Observe);
+        var builder = new DotnetArtifactBuilder(registry);
+        var preparation = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
+        return StageInitialInstallation.Get(request).Run(new StagingAlgebra(planning, preparation, builder.ObserveArtifacts));
+    }
+
     private static Fin<GenerateProfile.Response> GenerateFromSource(GenerateProfile.Request request, string? token)
     {
         var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
