@@ -271,6 +271,11 @@ public sealed class TaggedCompositionTests
             Query("set", "config", "-section:system.applicationHost/applicationPools",
                 "/+[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__ServiceUrl',value='" + a.Binding.Address.Value + "']", "/commit:apphost");
             var checkedConfig = Success(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra())).Configuration;
+            Query("set", "config", "-section:system.applicationHost/applicationPools",
+                "/+[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__Undeclared',value='fixture']", "/commit:apphost");
+            Assert.True(CheckOperationalConfiguration.Get(new(stage)).Run(config.CreateAlgebra()).IsFail);
+            Query("set", "config", "-section:system.applicationHost/applicationPools",
+                "/-[name='" + b.Pool.Value + "'].environmentVariables.[name='Example__Undeclared']", "/commit:apphost");
             Assert.Equal(stage, checkedConfig.Stage);
             Assert.DoesNotContain("synthetic-configured-value", checkedConfig.ToString());
             // A source artifact cannot silently override the selected provider.

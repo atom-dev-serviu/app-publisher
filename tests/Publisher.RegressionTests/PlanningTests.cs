@@ -139,6 +139,9 @@ public sealed class PlanningTests
     [Fact]
     public void Configuration_requires_complete_version_bound_declarations_and_observations()
     {
+        Assert.True(ConfigurationVariableReference.Transform(new("Example__AllowedCallers__0")).IsSucc);
+        Assert.True(ConfigurationVariableReference.Transform(new("Example__0abc")).IsFail);
+        Assert.True(ConfigurationVariableReference.Transform(new("SQLCONNSTR_Database")).IsFail);
         var stage = JournalStage();
         var declaration = ConfigurationDeclaration();
         var contract = Success(OperationalConfigurationContract.Transform(new(stage.Plan.Composition, declaration)));

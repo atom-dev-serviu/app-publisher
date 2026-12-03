@@ -23,6 +23,16 @@ try {
     $entries = $pool.GetCollection('environmentVariables')
     $ancm = $manager.GetWebConfiguration($site.Name, $app.Path).GetSection('system.webServer/aspNetCore')
     $overrides = $ancm.GetCollection('environmentVariables')
+    # The owner declares the complete per-pool configuration for this cut.
+    # Refuse additional settings rather than allowing an unobserved alias,
+    # command-line/environment selector or connection-name override.
+    if ($defaults.Count -ne 0 -or $overrides.Count -ne 0) { throw 'Inherited environment settings unsupported.' }
+    foreach ($entry in $entries) {
+        if ([string]$entry['name'] -notin @($request.Keys)) { throw 'Undeclared pool setting.' }
+    }
+    foreach ($key in @('DOTNET_ENVIRONMENT','ASPNETCORE_ENVIRONMENT','DOTNET_ROLL_FORWARD','DOTNET_ROOT','DOTNET_ROOT_X64','ASPNETCORE_URLS','PORT')) {
+        if (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($key,'Machine'))) { throw 'Machine startup override.' }
+    }
     $result = [ordered]@{}
     foreach ($key in $request.Keys) {
         $normalized = ([string]$key).Replace('__',':')
