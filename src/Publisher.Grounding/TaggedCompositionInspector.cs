@@ -18,7 +18,23 @@ public sealed class TaggedCompositionInspector(string? token = null)
         IReadOnlyDictionary<string, string> repositories) =>
         InspectCore(version, r => Path.GetFullPath(repositories[r.Value]), null, true);
 
+    internal sealed record OwnedCheckout(DirectoryInfo Workspace, string SourceDirectory, VerifiedCompositionObservation Observation);
+
+    internal OwnedCheckout Acquire(ResolvedPublicationTag version) =>
+        AcquireCore(version, r => $"https://github.com/{r.Value}.git", token, false);
+
+    internal static OwnedCheckout AcquireFixture(ResolvedPublicationTag version, IReadOnlyDictionary<string, string> repositories) =>
+        AcquireCore(version, r => Path.GetFullPath(repositories[r.Value]), null, true);
+
     private static VerifiedCompositionObservation InspectCore(ResolvedPublicationTag version,
+        Func<RepositoryReference, string> remote, string? token, bool allowLocal)
+    {
+        var checkout = AcquireCore(version, remote, token, allowLocal);
+        try { return checkout.Observation; }
+        finally { OwnedWorkspace.Delete(checkout.Workspace); }
+    }
+
+    private static OwnedCheckout AcquireCore(ResolvedPublicationTag version,
         Func<RepositoryReference, string> remote, string? token, bool allowLocal)
     {
         var workspace = Directory.CreateTempSubdirectory("app-publisher-source-");
@@ -93,9 +109,10 @@ public sealed class TaggedCompositionInspector(string? token = null)
                 participantTags.Add(new ParticipantTagObservation(path, tag.Value, found[0].ObjectId,
                     found[0].PeeledObjectId ?? found[0].ObjectId));
             }
-            return new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable());
+            return new OwnedCheckout(workspace, root,
+                new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable()));
         }
-        finally { OwnedWorkspace.Delete(workspace); }
+        catch { OwnedWorkspace.Delete(workspace); throw; }
     }
 
     private sealed record Link(string Path, string Url, string Commit);

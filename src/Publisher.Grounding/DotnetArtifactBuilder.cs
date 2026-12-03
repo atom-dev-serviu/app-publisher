@@ -1,0 +1,108 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Xml;
+using System.Xml.Linq;
+using LanguageExt;
+using Publisher.Spaces.Definitions;
+using Publisher.Spaces.Evidence;
+
+namespace Publisher.Grounding;
+
+public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry)
+{
+    public IO<Unit> Restore(PreparationWorkspace w, CompositionApplication a, DeploymentEnvironment e) => IO.lift(() =>
+    {
+        Run(w, a, "restore", Project(w, a), "-p:Configuration=Release", "-p:EnvironmentName=" + e.Value);
+        return LanguageExt.Prelude.unit;
+    });
+
+    public IO<Unit> Build(PreparationWorkspace w, CompositionApplication a, DeploymentEnvironment e) => IO.lift(() =>
+    {
+        Run(w, a, "build", Project(w, a), "-c", "Release", "--no-restore", "-p:EnvironmentName=" + e.Value);
+        return LanguageExt.Prelude.unit;
+    });
+
+    public IO<ArtifactObservation> Publish(PreparationWorkspace w, CompositionApplication a, DeploymentEnvironment e) => IO.lift(() =>
+    {
+        var checkout = registry.RequireOwned(w);
+        var directory = Path.Combine(checkout.Workspace.FullName, "artifacts", a.Resource.Value);
+        RequireConfined(checkout.Workspace.FullName, directory);
+        if (Directory.Exists(directory) || File.Exists(directory))
+            throw new InvalidOperationException("Artifact destination already exists in the owned workspace.");
+        Directory.CreateDirectory(directory);
+        Run(w, a, "publish", Project(w, a), "-c", "Release", "--no-build", "--no-restore",
+            "-p:EnvironmentName=" + e.Value, "-o", directory);
+        RequireConfined(checkout.Workspace.FullName, directory);
+        var files = ImmutableArray.CreateBuilder<ArtifactFileObservation>();
+        void InspectDirectory(string parent)
+        {
+            foreach (var entry in new DirectoryInfo(parent).EnumerateFileSystemInfos())
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Linked publish artifact is unsupported.");
+                if (entry is DirectoryInfo child) { InspectDirectory(child.FullName); continue; }
+                using var stream = File.OpenRead(entry.FullName);
+                files.Add(new ArtifactFileObservation(Path.GetRelativePath(directory, entry.FullName).Replace('\\', '/'),
+                    Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), stream.Length));
+            }
+        }
+        InspectDirectory(directory);
+        var config = Path.Combine(directory, "web.config");
+        using var reader = XmlReader.Create(config, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        var xml = XDocument.Load(reader);
+        var environment = xml.Descendants("environmentVariable")
+            .Where(x => (string?)x.Attribute("name") == "ASPNETCORE_ENVIRONMENT")
+            .Select(x => (string?)x.Attribute("value")).SingleOrDefault() ?? "";
+        return new ArtifactObservation(a.Resource.Value, directory, environment, files.ToImmutable());
+    });
+
+    private string Project(PreparationWorkspace workspace, CompositionApplication application)
+    {
+        var checkout = registry.RequireOwned(workspace);
+        if (!checkout.Observation.Topology.Applications.Any(a => a.Project == application.Project.Value && a.Resource == application.Resource.Value))
+            throw new InvalidOperationException("Project is not part of the owned source observation.");
+        var path = Path.GetFullPath(Path.Combine(checkout.SourceDirectory, application.Project.Value.Replace('/', Path.DirectorySeparatorChar)));
+        RequireConfined(checkout.SourceDirectory, path);
+        if (!File.Exists(path)) throw new FileNotFoundException("Hosting project does not exist.");
+        return path;
+    }
+
+    private void Run(PreparationWorkspace workspace, CompositionApplication application, params string[] args)
+    {
+        var checkout = registry.RequireOwned(workspace);
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = checkout.SourceDirectory,
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start .NET SDK.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(600_000))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+            throw new TimeoutException($"Preparation {args[0]} timed out for {application.Resource.Value}. Workspace: {checkout.Workspace.FullName}");
+        }
+        // Build code can emit arbitrary content, including external credentials.
+        // Do not expose or persist raw stdout/stderr in this first realization.
+        _ = stdout.GetAwaiter().GetResult();
+        _ = stderr.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"Preparation {args[0]} failed for {application.Resource.Value} (exit {process.ExitCode}). Workspace: {checkout.Workspace.FullName}");
+    }
+
+    private static void RequireConfined(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidOperationException("Path escapes owned workspace.");
+        var current = root;
+        if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("Linked workspace root.");
+        foreach (var part in relative.Split(Path.DirectorySeparatorChar))
+        {
+            current = Path.Combine(current, part);
+            if ((File.Exists(current) || Directory.Exists(current)) &&
+                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Linked workspace path.");
+        }
+    }
+}

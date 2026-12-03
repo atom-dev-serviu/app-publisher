@@ -8,6 +8,8 @@ using Publisher.Work.Compositions.Features;
 using Publisher.Work.Sources.Features;
 using Publisher.Work.Planning;
 using Publisher.Work.Planning.Features;
+using Publisher.Work.Preparation;
+using Publisher.Work.Preparation.Features;
 
 namespace Publisher.Hosting;
 
@@ -18,7 +20,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin]]");
             return 0;
         }
 
@@ -26,7 +28,7 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: read-only source inspection and installation planning; publication is not implemented.");
+            output.WriteLine("Status: inspection, planning and artifact preparation; publication is not implemented.");
             return 0;
         }
 
@@ -50,6 +52,39 @@ public static class CommandLine
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             { return Fail("Composition inspection failed: " + ex.Message); }
+        }
+        if (args.Length is 4 or 5 && args[0] == "prepare")
+        {
+            if (args.Length == 5 && args[4] != "--github-token-stdin")
+                return Fail("Only --github-token-stdin is accepted for credential input.");
+            string? token = args.Length == 5 ? (input ?? Console.In).ReadLine() : null;
+            if (args.Length == 5 && (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace)))
+                return Fail("A nonempty GitHub token is required on stdin.");
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var registry = new PreparationWorkspaceRegistry(token);
+                var builder = new DotnetArtifactBuilder(registry);
+                var runtime = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
+                var request = from p in ProfileName.Transform(new(args[1]))
+                              from tag in PublicationTag.Transform(new(args[2]))
+                              from env in DeploymentEnvironment.Transform(new(args[3]))
+                              select new PrepareComposition.Request(p, tag, env);
+                return request.Match(Succ: req => PrepareComposition.Get(req).Run(runtime).Match(
+                    Succ: r =>
+                    {
+                        output.WriteLine("All required artifacts prepared. No IIS application was modified.");
+                        output.WriteLine("Owned diagnostic workspace: " + r.Preparation.Workspace.Directory.Value);
+                        foreach (var a in r.Preparation.Applications)
+                            output.WriteLine($"{a.Application.Resource.Value}\t{a.Directory.Value}\t{a.Manifest.Files.Count()} files");
+                        output.WriteLine("Artifacts are retained for inspection; they do not authorize deployment.");
+                        return 0;
+                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Preparation failed. Check the source, SDK and NuGet configuration."); }
         }
         if (args.Length is 4 or 5 && args[0] == "plan")
         {

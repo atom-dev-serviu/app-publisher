@@ -59,7 +59,7 @@ public sealed class IisEnvironmentInspector
         var expanded = Environment.ExpandEnvironmentVariables(value);
         if (!Path.IsPathFullyQualified(expanded) || expanded.Contains('%'))
             throw new InvalidOperationException("An IIS virtual directory has an unresolved physical path.");
-        return Path.GetFullPath(expanded).TrimEnd(Path.DirectorySeparatorChar);
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
     }
 
     private static string[] Lines(string value) => value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
