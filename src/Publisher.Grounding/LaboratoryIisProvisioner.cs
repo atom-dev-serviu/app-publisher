@@ -35,18 +35,12 @@ public sealed class LaboratoryIisProvisioner
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Windows PowerShell.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        process.StandardInput.Write(JsonSerializer.Serialize(new
-        {
-            Root = plan.Root.Value,
-            CertificateThumbprint = plan.HttpsCertificate.Match<string?>(Some: c => c.Value, None: () => null),
-            Sites = plan.Targets.Select(t => new
-            {
-                Name = t.Binding.Application.SiteName,
-                Pool = t.Pool.Value,
-                Path = t.Destination.Value,
-                Port = new Uri(t.Binding.Address.Value).Port
-            }).ToArray()
-        }));
+        process.StandardInput.Write(JsonSerializer.Serialize(new LaboratoryIisInput(
+            plan.Root.Value,
+            plan.HttpsCertificate.Match<string?>(Some: c => c.Value, None: () => null),
+            plan.Targets.Select(t => new LaboratoryIisSite(
+                t.Binding.Application.SiteName, t.Pool.Value, t.Destination.Value,
+                new Uri(t.Binding.Address.Value).Port)).ToArray()), PublisherIisJson.Default.LaboratoryIisInput));
         process.StandardInput.Close();
         if (!process.WaitForExit(120_000))
         {

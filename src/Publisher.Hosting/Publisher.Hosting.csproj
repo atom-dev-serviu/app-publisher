@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>app-publisher</AssemblyName>
     <RootNamespace>Publisher.Hosting</RootNamespace>
+    <!-- Native distribution is selected explicitly per RID; managed regression tests remain independent. -->
+    <PublishAot Condition="'$(PublishAot)' == ''">false</PublishAot>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Publisher.Grounding/Publisher.Grounding.csproj" />

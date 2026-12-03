@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Profiles;
@@ -37,7 +38,7 @@ public sealed class FileProfileRegistry
         try
         {
             WriteNew(Path.Combine(temp, "profile.json"), new StoredProfile(profile.Name.Value, profile.Repository.Value,
-                profile.Environments.Select(e => e.Value).ToArray()));
+                profile.Environments.Select(e => e.Value).ToArray()), PublisherStorageJson.Default.Profile);
             foreach (var env in profile.Environments)
             {
                 if (generated is null) FileBindingRegistry.Initialize(temp, env);
@@ -74,7 +75,7 @@ public sealed class FileProfileRegistry
     private static Profile Read(string directory, ProfileName expected)
     {
         using var stream = File.OpenRead(Path.Combine(directory, "profile.json"));
-        var raw = JsonSerializer.Deserialize<StoredProfile>(stream) ?? throw new InvalidDataException("Empty profile manifest.");
+        var raw = JsonSerializer.Deserialize(stream, PublisherStorageJson.Default.Profile) ?? throw new InvalidDataException("Empty profile manifest.");
         var name = Require(ProfileName.Transform(new(raw.Name)));
         var repository = Require(RepositoryReference.Transform(new(raw.Repository)));
         if (name != expected || raw.Environments is null) throw new InvalidDataException("Invalid profile manifest or storage key.");
@@ -89,15 +90,15 @@ public sealed class FileProfileRegistry
         return profile;
     }
 
-    internal static void WriteNew<T>(string path, T value)
+    internal static void WriteNew<T>(string path, T value, JsonTypeInfo<T> typeInfo)
     {
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        JsonSerializer.Serialize(stream, value, new JsonSerializerOptions { WriteIndented = true });
+        JsonSerializer.Serialize(stream, value, typeInfo);
         stream.Flush(flushToDisk: true);
     }
 
     internal static T Require<T>(Fin<T> value) => value.Match(
         Succ: v => v, Fail: e => throw new InvalidDataException(e.ToString()));
 
-    private sealed record StoredProfile(string Name, string Repository, string[] Environments);
+    internal sealed record StoredProfile(string Name, string Repository, string[] Environments);
 }

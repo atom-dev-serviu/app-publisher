@@ -214,11 +214,9 @@ public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registr
         using var process = Process.Start(start) ?? throw new IOException("Unable to observe isolated IIS target.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        process.StandardInput.Write(JsonSerializer.Serialize(new
-        {
-            Site = site, Pool = pool, Path = target.Destination.Value, Port = address.Port, Scheme = address.Scheme,
-            Stopped = stopped, RequireWorker = requireWorker
-        }));
+        process.StandardInput.Write(JsonSerializer.Serialize(new IsolatedIisInput(
+            site, pool, target.Destination.Value, address.Port, address.Scheme, stopped, requireWorker),
+            PublisherIisJson.Default.IsolatedIisInput));
         process.StandardInput.Close();
         if (!process.WaitForExit(30_000))
         {

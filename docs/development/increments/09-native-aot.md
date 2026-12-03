@@ -1,0 +1,9 @@
+# Native AOT distribution candidate
+
+Technical increment between Cut 01 and Cut 02. No change to publication semantics or production authority.
+
+Pattern from vslices/tooling at d2682c7a7d3a454923cfe01ba1f7ef0bf437c654: managed verification, RID-specific Native AOT publish, direct executable smoke and downloadable ZIP with SHA-256. Publisher initially targets win-x64 and linux-x64; coordinated IIS remains Windows-only. No installer, release tag or self-updater added. Native publish is explicit via `dotnet publish src/Publisher.Hosting -c Release -r win-x64 -p:PublishAot=true` (or linux-x64). Existing managed artifact remains available independently.
+
+Storage and stdin JSON use generated metadata, preserving existing names, nulls, strictness, indentation and schemas. The executable disables default reflection-based JSON. No AOT warnings are suppressed. Roslyn syntax inspection stays in process provisionally; the CI smoke exercises the actual native parser. If the linker or runtime exposes incompatibility, review it before choosing a managed companion as in VSlices CLI.
+
+Native smoke verifies help, scope, profile write/read across processes, journal listing and static AppHost discovery. Full native IIS installation and nonempty journal roundtrip have not yet been demonstrated: existing IIS regression tests still execute managed code. Do not treat native package existence as certification of LC07 or all native behavior. CI pending.

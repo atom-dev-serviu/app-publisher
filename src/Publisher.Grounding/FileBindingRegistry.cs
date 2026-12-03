@@ -15,10 +15,10 @@ public sealed class FileBindingRegistry(string root)
         Path.Combine(directory, environment.Value.ToLowerInvariant() + ".json");
 
     internal static void Initialize(string directory, DeploymentEnvironment environment) =>
-        WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, []));
+        WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, []), PublisherStorageJson.Default.Environment);
 
     internal static void Initialize(string directory, DeploymentEnvironment environment, IEnumerable<DeploymentBinding> bindings) =>
-        WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, bindings.Select(ToStored).ToArray()));
+        WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, bindings.Select(ToStored).ToArray()), PublisherStorageJson.Default.Environment);
 
     private static StoredBinding ToStored(DeploymentBinding b) =>
         new(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
@@ -38,7 +38,7 @@ public sealed class FileBindingRegistry(string root)
         var temp = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            WriteNew(temp, new StoredEnvironment(next.Environment.Value, next.Bindings.Select(ToStored).ToArray()));
+            WriteNew(temp, new StoredEnvironment(next.Environment.Value, next.Bindings.Select(ToStored).ToArray()), PublisherStorageJson.Default.Environment);
             File.Move(temp, destination, overwrite: true);
             return true;
         }
@@ -57,7 +57,7 @@ public sealed class FileBindingRegistry(string root)
     private static EnvironmentConfiguration Read(string path, ProfileName profile, DeploymentEnvironment environment)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        var data = JsonSerializer.Deserialize<StoredEnvironment>(stream)
+        var data = JsonSerializer.Deserialize(stream, PublisherStorageJson.Default.Environment)
             ?? throw new InvalidDataException("Empty environment configuration.");
         if (data.Environment != environment.Value || data.Applications is null)
             throw new InvalidDataException("Environment configuration does not match its storage key.");
@@ -70,7 +70,7 @@ public sealed class FileBindingRegistry(string root)
         return Require(EnvironmentConfiguration.Transform(new(profile, environment, bindings)));
     }
 
-    private sealed record StoredEnvironment(string Environment, StoredBinding[] Applications);
-    private sealed record StoredBinding(string Resource, string Site, string VirtualPath, string BaseAddress,
+    internal sealed record StoredEnvironment(string Environment, StoredBinding[] Applications);
+    internal sealed record StoredBinding(string Resource, string Site, string VirtualPath, string BaseAddress,
         string PhysicalPath, string ApplicationPool);
 }

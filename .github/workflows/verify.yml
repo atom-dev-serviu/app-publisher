@@ -80,3 +80,75 @@ jobs:
           path: artifacts/publisher/
           if-no-files-found: error
           retention-days: 7
+
+  native-aot:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            executable: app-publisher
+          - os: windows-latest
+            rid: win-x64
+            executable: app-publisher.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish native CLI
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          dotnet publish src/Publisher.Hosting -c Release -r $rid -p:PublishAot=true -p:Version=0.0.0-build.$env:GITHUB_RUN_NUMBER -o "artifacts/native/$rid"
+          if ($LASTEXITCODE -ne 0) { throw 'Native AOT publish failed.' }
+      - name: Verify native executable and persistent profile roundtrip
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $directory = (Resolve-Path "artifacts/native/$rid").Path
+          $exe = Join-Path $directory '${{ matrix.executable }}'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Native executable missing.' }
+          if (Test-Path (Join-Path $directory 'app-publisher.dll')) { throw 'Managed apphost output is not a native distribution.' }
+          function Invoke-Checked([string[]]$Arguments, [string]$Expected) {
+            $output = (& $exe @Arguments | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $output -notmatch $Expected) { throw "Native command failed: $($Arguments[0]) $($Arguments[1])" }
+            Write-Host $output
+          }
+          $name = 'aot-' + [Guid]::NewGuid().ToString('N').Substring(0,12)
+          Invoke-Checked @('--help') 'Usage: app-publisher'
+          Invoke-Checked @('scope') 'Cut 01'
+          Invoke-Checked @('profile','create',$name,'example/publisher-fixture','Staging') $name
+          Invoke-Checked @('profile','get',$name) 'example/publisher-fixture'
+          Invoke-Checked @('profile','list') $name
+          Invoke-Checked @('publication','list') 'No recorded publication attempts'
+          $fixture = Join-Path $env:RUNNER_TEMP ('native-composition-' + $name)
+          New-Item -ItemType Directory -Force "$fixture/AppHost","$fixture/services" | Out-Null
+          '<Project Sdk="Microsoft.NET.Sdk.Web" />' | Set-Content "$fixture/services/Demo.Hosting.csproj"
+          '<Project Sdk="Aspire.AppHost.Sdk/13.6.5"><ItemGroup><ProjectReference Include="../services/Demo.Hosting.csproj" /></ItemGroup></Project>' | Set-Content "$fixture/AppHost/AppHost.csproj"
+          @'
+          using Projects;
+          var builder = DistributedApplication.CreateBuilder(args);
+          builder.AddProject<Demo_Hosting>("demo-hosting").WithHttpHealthCheck("/healthz");
+          builder.Build().Run();
+          '@ | Set-Content "$fixture/AppHost/AppHost.cs"
+          Invoke-Checked @('composition','inspect',$fixture) 'demo-hosting'
+      - name: Package native candidate with SHA-256
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $directory = "artifacts/native/$rid"
+          $release = "artifacts/native-package/$rid"
+          New-Item -ItemType Directory -Force $release | Out-Null
+          $archive = "$release/app-publisher-$rid.zip"
+          Compress-Archive -LiteralPath "$directory/${{ matrix.executable }}" -DestinationPath $archive
+          (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -NoNewline "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-publisher-native-${{ matrix.rid }}-build${{ github.run_number }}
+          path: artifacts/native-package/${{ matrix.rid }}/*
+          if-no-files-found: error
+          retention-days: 7

@@ -92,7 +92,7 @@ public sealed class FilePublicationJournal(string root)
         var temp = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            WriteNew(temp, Encode(attempt));
+            WriteNew(temp, Encode(attempt), PublisherStorageJson.Default.Attempt);
             try { File.Move(temp, destination, overwrite); }
             catch (IOException) when (!overwrite && File.Exists(destination)) { return false; }
             return true;
@@ -105,10 +105,7 @@ public sealed class FilePublicationJournal(string root)
         var path = PathFor(id);
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked journal file is unsupported.");
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        var raw = JsonSerializer.Deserialize<StoredAttempt>(stream, new JsonSerializerOptions
-        {
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-        }) ?? throw new InvalidDataException("Empty publication journal.");
+        var raw = JsonSerializer.Deserialize(stream, PublisherStorageJson.Strict.Attempt) ?? throw new InvalidDataException("Empty publication journal.");
         if (raw.Format != 1 || raw.Id != id.Value || raw.Manifest is null || raw.Events.IsDefault)
             throw new InvalidDataException("Publication journal identity or format mismatch.");
         var manifest = DecodeManifest(raw.Manifest);
@@ -171,9 +168,9 @@ public sealed class FilePublicationJournal(string root)
         return Require(PublicationAttemptManifest.Transform(new(set, preparation, raw.IisStatusAbsolved, raw.ConfigurationHandoffRequired)));
     }
 
-    private sealed record StoredAttempt(int Format, Guid Id, DateTimeOffset OpenedAt, StoredManifest Manifest, ImmutableArray<StoredEvent> Events);
-    private sealed record StoredManifest(string Profile, string Environment, string Repository, string Tag,
+    internal sealed record StoredAttempt(int Format, Guid Id, DateTimeOffset OpenedAt, StoredManifest Manifest, ImmutableArray<StoredEvent> Events);
+    internal sealed record StoredManifest(string Profile, string Environment, string Repository, string Tag,
         SourceWorkspaceObservation Workspace, ImmutableArray<StoredBinding> Bindings, ImmutableArray<ArtifactObservation> Artifacts, bool IisStatusAbsolved = false, bool ConfigurationHandoffRequired = false);
-    private sealed record StoredBinding(string Resource, string Site, string VirtualPath, string Address, string Destination, string Pool);
-    private sealed record StoredEvent(string Kind, string? Resource, DateTimeOffset ObservedAt);
+    internal sealed record StoredBinding(string Resource, string Site, string VirtualPath, string Address, string Destination, string Pool);
+    internal sealed record StoredEvent(string Kind, string? Resource, DateTimeOffset ObservedAt);
 }

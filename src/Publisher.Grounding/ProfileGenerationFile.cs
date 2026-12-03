@@ -12,11 +12,7 @@ public static class ProfileGenerationFile
         if (stream.Length > 1024 * 1024) throw new InvalidDataException("Profile generation input exceeds 1 MiB.");
         using var document = JsonDocument.Parse(stream);
         RejectDuplicates(document.RootElement);
-        return document.RootElement.Deserialize<ProfileGenerationInput>(new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-        }) ?? throw new InvalidDataException("Profile generation input is empty.");
+        return document.RootElement.Deserialize(PublisherInputJson.Default.ProfileGenerationInput) ?? throw new InvalidDataException("Profile generation input is empty.");
     }
 
     internal static void RejectDuplicates(JsonElement element)
