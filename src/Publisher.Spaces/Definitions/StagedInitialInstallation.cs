@@ -28,10 +28,10 @@ public sealed record StagedInitialInstallation : DiscreteSpace<StagedInitialInst
         if (input.CurrentTargets is null || input.CurrentArtifacts.IsDefault)
             return Error.New("Current target and artifact evidence is required.");
 
-        var current = InitialInstallationCandidate.Transform(new(input.Plan.Composition, input.Plan.Bindings, input.CurrentTargets));
+        var current = InitialInstallationCandidate.Transform(new(input.Plan.Composition, input.Plan.Bindings, input.CurrentTargets, input.Plan.IisStatusAbsolved));
         return current.Match(Succ: observed =>
         {
-            if (observed != input.Plan) return Fin.Fail<StagedInitialInstallation>(Error.New("IIS targets changed after planning."));
+            if (observed != input.Plan) return Fin.Fail<StagedInitialInstallation>(Error.New("Authorized targets or IIS verification mode changed after planning."));
             if (input.CurrentArtifacts.Length != input.Preparation.Applications.Count() ||
                 input.CurrentArtifacts.Select(a => a.Resource).Distinct(StringComparer.Ordinal).Count() != input.CurrentArtifacts.Length)
                 return Fin.Fail<StagedInitialInstallation>(Error.New("Current artifact evidence does not cover the entire preparation."));
@@ -55,8 +55,10 @@ public sealed record StagedInitialInstallation : DiscreteSpace<StagedInitialInst
                 {
                     var prepared = input.Preparation.Applications.Single(a => a.Application.Resource == application.Application.Resource);
                     foreach (var file in prepared.Manifest.Files) required += file.Length;
-                    var target = input.CurrentTargets.Targets.Single(t => t.Resource == application.Application.Resource.Value);
-                    available = Math.Min(available, target.FreeBytes);
+                    var freeBytes = input.Plan.IisStatusAbsolved
+                        ? input.CurrentTargets.ManualDestinations.Single(t => t.Resource == application.Application.Resource.Value).FreeBytes
+                        : input.CurrentTargets.Targets.Single(t => t.Resource == application.Application.Resource.Value).FreeBytes;
+                    available = Math.Min(available, freeBytes);
                 }
                 if (required > available)
                     return Fin.Fail<StagedInitialInstallation>(Error.New("Insufficient observed aggregate artifact capacity on volume " + volume.Key));

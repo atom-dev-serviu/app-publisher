@@ -10,18 +10,20 @@ public sealed record InitialInstallationCandidate : DiscreteSpace<InitialInstall
     Transformable<InitialInstallationCandidate.Input, InitialInstallationCandidate>
 {
     public readonly record struct Input(VersionedComposition Composition, DeploymentBindingSet Bindings,
-        IisEnvironmentObservation Observation);
+        IisEnvironmentObservation Observation, bool AbsolveIisStatus = false);
 
     private InitialInstallationCandidate(VersionedComposition composition, DeploymentBindingSet bindings,
-        Seq<PlannedApplication> applications)
+        Seq<PlannedApplication> applications, bool iisStatusAbsolved = false)
     {
         Composition = composition;
         Bindings = bindings;
         Applications = applications;
+        IisStatusAbsolved = iisStatusAbsolved;
     }
     public VersionedComposition Composition { get; }
     public DeploymentBindingSet Bindings { get; }
     public Seq<PlannedApplication> Applications { get; }
+    public bool IisStatusAbsolved { get; }
 
     public static Fin<InitialInstallationCandidate> Transform(Input input)
     {
@@ -30,6 +32,9 @@ public sealed record InitialInstallationCandidate : DiscreteSpace<InitialInstall
             input.Observation.Targets.IsDefault || input.Observation.VirtualDirectories.IsDefault)
             return Error.New("Plan inputs do not describe the same observed Composition.");
         if (!input.Observation.DotnetSdkAvailable) return Error.New("No .NET SDK was observed.");
+        if (input.AbsolveIisStatus) return WithoutIis(input);
+        if (!input.Observation.ManualDestinations.IsDefault)
+            return Error.New("Manual physical evidence cannot substitute for IIS verification without explicit absolution.");
         var targets = input.Observation.Targets;
         var resources = input.Bindings.Bindings.Select(b => b.Resource.Value).ToHashSet(StringComparer.Ordinal);
         if (targets.Select(x => x.Resource).Distinct(StringComparer.Ordinal).Count() != targets.Length ||
@@ -86,5 +91,37 @@ public sealed record InitialInstallationCandidate : DiscreteSpace<InitialInstall
 
         return new InitialInstallationCandidate(input.Composition, input.Bindings,
             LanguageExt.Prelude.Seq<PlannedApplication>(applications.ToArray()));
+    }
+
+    private static Fin<InitialInstallationCandidate> WithoutIis(Input input)
+    {
+        var observed = input.Observation.ManualDestinations;
+        if (observed.IsDefault || !input.Observation.Targets.IsEmpty || !input.Observation.VirtualDirectories.IsEmpty ||
+            observed.Any(t => t is null) ||
+            observed.Select(t => t.Resource).Distinct(StringComparer.Ordinal).Count() != observed.Length ||
+            !input.Bindings.Bindings.Select(b => b.Resource.Value).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(observed.Select(t => t.Resource)))
+            return Error.New("Manual mode requires complete physical evidence, not substituted IIS observations.");
+        var applications = new List<PlannedApplication>();
+        var errors = new List<string>();
+        foreach (var resource in input.Composition.Topology.StartupOrder)
+        {
+            var binding = input.Bindings.Bindings.Single(b => b.Resource == resource);
+            var target = observed.Single(t => t.Resource == resource.Value);
+            if (!binding.Destination.Value.Equals(target.PhysicalPath, StringComparison.OrdinalIgnoreCase) ||
+                !target.DirectoryExists || !target.DirectoryEmpty || target.Linked || target.FreeBytes <= 0)
+            {
+                errors.Add(resource.Value + ": authorized destination must exist, be empty, unlinked and have free space.");
+                continue;
+            }
+            PlannedApplication.Transform(new(input.Composition.Topology.Applications.Single(a => a.Resource == resource),
+                binding, binding.Destination, binding.Pool)).Match(
+                    Succ: p => { applications.Add(p); return true; },
+                    Fail: e => { errors.Add(resource.Value + ": " + e); return false; });
+        }
+        return errors.Count == 0
+            ? Fin.Succ(new InitialInstallationCandidate(input.Composition, input.Bindings,
+                LanguageExt.Prelude.Seq<PlannedApplication>(applications.ToArray()), true))
+            : Fin.Fail<InitialInstallationCandidate>(Error.New(string.Join(Environment.NewLine, errors)));
     }
 }

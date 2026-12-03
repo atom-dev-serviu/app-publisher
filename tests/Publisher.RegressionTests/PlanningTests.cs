@@ -69,6 +69,34 @@ public sealed class PlanningTests
         Assert.Equal("http://localhost/a/readyz", plan.Applications.First().HealthAddress.AbsoluteUri);
     }
 
+    private static IisEnvironmentObservation Manual(bool sdk = true, bool empty = true, bool linked = false, long free = 1000) =>
+        new(sdk, [], [], [new("service-a", @"C:\Apps\A", true, empty, linked, free),
+            new("product-b", @"C:\Apps\B", true, true, false, free)]);
+
+    [Fact]
+    public void Explicit_iis_absolution_accepts_only_real_authorized_physical_evidence()
+    {
+        var c = Composition();
+        var set = Success(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, Bindings())));
+        var plan = Success(InitialInstallationCandidate.Transform(new(c, set, Manual(), true)));
+        Assert.True(plan.IisStatusAbsolved);
+        Assert.Equal(2, plan.Applications.Count());
+        Assert.True(InitialInstallationCandidate.Transform(new(c, set, Manual())).IsFail);
+        Assert.True(InitialInstallationCandidate.Transform(new(c, set, Observe(), true)).IsFail);
+        foreach (var bad in new[] { Manual(sdk: false), Manual(empty: false), Manual(linked: true), Manual(free: 0),
+            Manual() with { ManualDestinations = Manual().ManualDestinations.RemoveAt(0) },
+            Manual() with { ManualDestinations = Manual().ManualDestinations.SetItem(0,
+                Manual().ManualDestinations[0] with { PhysicalPath = @"D:\Other" }) } })
+            Assert.True(InitialInstallationCandidate.Transform(new(c, set, bad, true)).IsFail);
+        var facts = new HostPrerequisiteObservation(false, true, true, false,
+            [new("service-a", false, false, false, true), new("product-b", false, false, false, true)], true);
+        Assert.True(HostPrerequisites.Transform(new(plan, facts)).IsSucc);
+        Assert.True(HostPrerequisites.Transform(new(plan, facts with { NetCoreRuntime10 = false })).IsFail);
+        Assert.True(HostPrerequisites.Transform(new(plan, facts with { IisStatusAbsolved = false })).IsFail);
+        Assert.True(HostPrerequisites.Transform(new(plan, facts with { Targets = facts.Targets.SetItem(0,
+            facts.Targets[0] with { PublisherDirectoryAccess = false }) })).IsFail);
+    }
+
     [Fact]
     public void Host_preflight_requires_module_runtime_permissions_and_exact_target_coverage()
     {

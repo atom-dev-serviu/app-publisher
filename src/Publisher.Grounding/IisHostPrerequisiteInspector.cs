@@ -26,6 +26,14 @@ public sealed class IisHostPrerequisiteInspector
                 Version.TryParse(parts[1], out var version) && version.Major == 10;
         });
 
+        if (plan.IisStatusAbsolved)
+        {
+            var physical = plan.Applications.Select(a => new HostTargetPrerequisiteObservation(a.Application.Resource.Value,
+                false, false, false, WindowsDirectoryAccess.CanMaterialize(a.Destination.Value))).ToImmutableArray();
+            return new HostPrerequisiteObservation(elevated, HasRuntime("Microsoft.NETCore.App"),
+                HasRuntime("Microsoft.AspNetCore.App"), false, physical, true);
+        }
+
         // Only the global module section, never the full IIS configuration or app settings.
         var modules = IisEnvironmentInspector.Run(appcmd, ["list", "config", "/section:system.webServer/globalModules"]);
         using var reader = XmlReader.Create(new StringReader(modules), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });

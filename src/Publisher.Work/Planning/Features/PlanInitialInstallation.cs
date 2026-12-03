@@ -15,7 +15,7 @@ public sealed class PlanInitialInstallation : Feature<PlanInitialInstallation, P
     {
         IO<IisEnvironmentObservation> Observe(DeploymentBindingSet bindings);
     }
-    public sealed record Request(ProfileName Profile, PublicationTag Tag, DeploymentEnvironment Environment);
+    public sealed record Request(ProfileName Profile, PublicationTag Tag, DeploymentEnvironment Environment, bool AbsolveIisStatus = false);
     public sealed class Response
     {
         private Response(InitialInstallationCandidate plan) => Plan = plan;
@@ -30,6 +30,6 @@ public sealed class PlanInitialInstallation : Feature<PlanInitialInstallation, P
         from source in InspectTaggedComposition.Get(new(request.Profile, request.Tag)).RunIO(alg)
         from accepted in DeploymentBindingSet.Transform(new(request.Profile, request.Environment, source.Composition.Topology, bindings.Bindings))
         from observation in alg.Observe(accepted)
-        from plan in InitialInstallationCandidate.Transform(new(source.Composition, accepted, observation))
+        from plan in InitialInstallationCandidate.Transform(new(source.Composition, accepted, observation, request.AbsolveIisStatus))
         select NewResponse(plan);
 }

@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -39,6 +39,9 @@ public static class CommandLine
         }
 
         int Fail(string message) { error.WriteLine(message); return 2; }
+        const string IisHint = "For IIS status failures only, retry with --absolve-iis-status to use manual IIS configuration. Other prerequisites still apply.";
+        const string IisWarning = "WARNING: IIS status explicitly absolved. IIS availability, target binding, pools, module and startup are not certified; configure IIS manually. Physical destinations and .NET requirements remain mandatory.";
+        int CheckFailure(string message, bool absolve) => Fail(message + (absolve ? "" : Environment.NewLine + IisHint));
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}\t{string.Join(",", p.Environments.Select(e => e.Value))}"); return 0; }
         if (args is ["publication", "status", var rawId])
         {
@@ -62,11 +65,14 @@ public static class CommandLine
                     }, Fail: _ => Fail("Publication journal missing or invalid; do not infer a clean installation.")),
                 Fail: e => Fail(e.ToString()));
         }
-        if (args.Length is 5 or 6 && args[0] == "host" && args[1] == "check")
+        if (args.Length >= 5 && args[0] == "host" && args[1] == "check")
         {
-            if (args.Length == 6 && args[5] != "--github-token-stdin") return Fail("Only --github-token-stdin is accepted.");
-            string? token = args.Length == 6 ? ReadSecret(input) : null;
-            if (args.Length == 6 && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+            var flags = args.Skip(5).ToArray();
+            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            bool absolve = flags.Contains("--absolve-iis-status");
+            string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
+            if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+            if (absolve) error.WriteLine(IisWarning);
             try
             {
                 var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
@@ -74,17 +80,17 @@ public static class CommandLine
                 var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
                 var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
-                var planning = new PlanningAlgebra(inspect, bindings, new IisEnvironmentInspector().Observe);
+                var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var runtime = new HostPrerequisiteAlgebra(planning, new IisHostPrerequisiteInspector().Observe);
                 var request = from p in ProfileName.Transform(new(args[2]))
                               from tag in PublicationTag.Transform(new(args[3]))
                               from env in DeploymentEnvironment.Transform(new(args[4]))
-                              select new CheckHostPrerequisites.Request(p, tag, env);
+                              select new CheckHostPrerequisites.Request(p, tag, env, absolve);
                 return request.Match(Succ: req => CheckHostPrerequisites.Get(req).Run(runtime).Match(
                     Succ: r => { output.WriteLine($"Host prerequisites observed for {r.Evidence.Plan.Applications.Count()} applications. No IIS or SQL changes. Application runtime compatibility and external configuration remain prerequisites."); return 0; },
-                    Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+                    Fail: e => CheckFailure(e.ToString(), absolve)), Fail: e => Fail(e.ToString()));
             }
-            catch (Exception) { return Fail("Host preflight failed. Check the profile, Git access, IIS and local permissions."); }
+            catch (Exception) { return CheckFailure("Host preflight failed. Check the profile, Git access, IIS and local permissions.", absolve); }
         }
         if (args.Length >= 6 && args[0] == "profile" && args[1] == "generate")
         {
@@ -231,13 +237,14 @@ public static class CommandLine
                 catch (Exception) { return Fail("Configuration template generation failed. Check profile, source access, declaration and existing template directory."); }
             }, Fail: e => Fail(e.ToString()));
         }
-        if (args.Length is 4 or 5 && args[0] == "stage")
+        if (args.Length >= 4 && args[0] == "stage")
         {
-            if (args.Length == 5 && args[4] != "--github-token-stdin")
-                return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? ReadSecret(input) : null;
-            if (args.Length == 5 && !ValidSecret(token))
-                return Fail("A nonempty GitHub token is required on stdin.");
+            var flags = args.Skip(4).ToArray();
+            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            bool absolve = flags.Contains("--absolve-iis-status");
+            string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
+            if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required on stdin.");
+            if (absolve) error.WriteLine(IisWarning);
             try
             {
                 var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
@@ -245,7 +252,7 @@ public static class CommandLine
                 var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
                 var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
-                var planning = new PlanningAlgebra(inspect, bindings, new IisEnvironmentInspector().Observe);
+                var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var registry = new PreparationWorkspaceRegistry(token);
                 var builder = new DotnetArtifactBuilder(registry);
                 var preparation = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
@@ -253,17 +260,17 @@ public static class CommandLine
                 var request = from p in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
                               from env in DeploymentEnvironment.Transform(new(args[3]))
-                              select new StageInitialInstallation.Request(p, tag, env);
+                              select new StageInitialInstallation.Request(p, tag, env, absolve);
                 return request.Match(Succ: req => StageInitialInstallation.Get(req).Run(runtime).Match(
                     Succ: r =>
                     {
-                        output.WriteLine("Plan and complete artifacts matched; current IIS target evidence rechecked.");
+                        output.WriteLine(absolve ? "Plan and complete artifacts matched; authorized physical destinations rechecked, IIS unverified." : "Plan and complete artifacts matched; current IIS target evidence rechecked.");
                         output.WriteLine("Workspace: " + r.Stage.Preparation.Workspace.Directory.Value);
                         output.WriteLine("No deployment performed or authorized. External configuration, hosting runtime and permissions remain prerequisites. SQL is the environment owner's responsibility.");
                         return 0;
-                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+                    }, Fail: e => CheckFailure(e.ToString(), absolve)), Fail: e => Fail(e.ToString()));
             }
-            catch (Exception) { return Fail("Staging failed. Check the profile, sources, build and IIS prerequisites."); }
+            catch (Exception) { return CheckFailure("Staging failed. Check the profile, sources, build and IIS prerequisites.", absolve); }
         }
         if (args.Length is 4 or 5 && args[0] == "prepare")
         {
@@ -298,13 +305,14 @@ public static class CommandLine
             }
             catch (Exception) { return Fail("Preparation failed. Check the source, SDK and NuGet configuration."); }
         }
-        if (args.Length is 4 or 5 && args[0] == "plan")
+        if (args.Length >= 4 && args[0] == "plan")
         {
-            if (args.Length == 5 && args[4] != "--github-token-stdin")
-                return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? ReadSecret(input) : null;
-            if (args.Length == 5 && !ValidSecret(token))
-                return Fail("A nonempty GitHub token is required on stdin.");
+            var flags = args.Skip(4).ToArray();
+            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            bool absolve = flags.Contains("--absolve-iis-status");
+            string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
+            if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required on stdin.");
+            if (absolve) error.WriteLine(IisWarning);
             try
             {
                 var root = profileDirectory ?? Path.Combine(
@@ -313,11 +321,11 @@ public static class CommandLine
                 var source = new SourceAlgebra(profiles, new GitTagReader(token).Read);
                 var inspect = new SourceInspectionAlgebra(source, new TaggedCompositionInspector(token).Inspect);
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
-                var runtime = new PlanningAlgebra(inspect, bindings, new IisEnvironmentInspector().Observe);
+                var runtime = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var request = from p in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
                               from env in DeploymentEnvironment.Transform(new(args[3]))
-                              select new PlanInitialInstallation.Request(p, tag, env);
+                              select new PlanInitialInstallation.Request(p, tag, env, absolve);
                 return request.Match(Succ: req => PlanInitialInstallation.Get(req).Run(runtime).Match(
                     Succ: r =>
                     {
@@ -328,9 +336,9 @@ public static class CommandLine
                         output.WriteLine("Pending checks before deployment: external app configuration, permissions, hosting runtime and artifact disk capacity. SQL is the environment owner's responsibility.");
                         output.WriteLine("Read-only candidate. No publication or authorization was performed.");
                         return 0;
-                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+                    }, Fail: e => CheckFailure(e.ToString(), absolve)), Fail: e => Fail(e.ToString()));
             }
-            catch (Exception) { return Fail("Planning failed. Check source access, configured IIS bindings and prerequisites."); }
+            catch (Exception) { return CheckFailure("Planning failed. Check source access, configured IIS bindings and prerequisites.", absolve); }
         }
         if (args.Length is 4 or 5 && args[0] == "composition" && args[1] == "inspect-tag")
         {
@@ -475,6 +483,10 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
+    private static bool ValidIisFlags(string[] flags) =>
+        flags.All(f => f is "--github-token-stdin" or "--absolve-iis-status") &&
+        flags.Distinct(StringComparer.Ordinal).Count() == flags.Length;
+
     private static Fin<GenerateProfile.Response> GenerateFromSource(GenerateProfile.Request request, string? token)
     {
         var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);

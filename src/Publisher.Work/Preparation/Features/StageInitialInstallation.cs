@@ -15,7 +15,7 @@ public sealed class StageInitialInstallation : Feature<StageInitialInstallation,
     {
         IO<ImmutableArray<ArtifactObservation>> ObserveArtifacts(PreparedComposition preparation);
     }
-    public sealed record Request(ProfileName Profile, PublicationTag Tag, DeploymentEnvironment Environment);
+    public sealed record Request(ProfileName Profile, PublicationTag Tag, DeploymentEnvironment Environment, bool AbsolveIisStatus = false);
     public sealed class Response
     {
         private Response(StagedInitialInstallation stage) => Stage = stage;
@@ -26,7 +26,7 @@ public sealed class StageInitialInstallation : Feature<StageInitialInstallation,
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
-        from plan in PlanInitialInstallation.Get(new(request.Profile, request.Tag, request.Environment)).RunIO(alg)
+        from plan in PlanInitialInstallation.Get(new(request.Profile, request.Tag, request.Environment, request.AbsolveIisStatus)).RunIO(alg)
         from prepared in PrepareComposition.Get(new(request.Profile, request.Tag, request.Environment)).RunIO(alg)
         from currentTargets in alg.Observe(plan.Plan.Bindings)
         from currentArtifacts in alg.ObserveArtifacts(prepared.Preparation)
