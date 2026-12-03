@@ -6,6 +6,8 @@ using Publisher.Work.Sources;
 using Publisher.Work.Compositions;
 using Publisher.Work.Compositions.Features;
 using Publisher.Work.Sources.Features;
+using Publisher.Work.Planning;
+using Publisher.Work.Planning.Features;
 
 namespace Publisher.Hosting;
 
@@ -16,7 +18,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin]]");
             return 0;
         }
 
@@ -24,7 +26,7 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: profile registration, tag resolution and local topology inspection; publication is not implemented.");
+            output.WriteLine("Status: read-only source inspection and installation planning; publication is not implemented.");
             return 0;
         }
 
@@ -48,6 +50,40 @@ public static class CommandLine
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             { return Fail("Composition inspection failed: " + ex.Message); }
+        }
+        if (args.Length is 4 or 5 && args[0] == "plan")
+        {
+            if (args.Length == 5 && args[4] != "--github-token-stdin")
+                return Fail("Only --github-token-stdin is accepted for credential input.");
+            string? token = args.Length == 5 ? (input ?? Console.In).ReadLine() : null;
+            if (args.Length == 5 && (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace)))
+                return Fail("A nonempty GitHub token is required on stdin.");
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var source = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var inspect = new SourceInspectionAlgebra(source, new TaggedCompositionInspector(token).Inspect);
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var runtime = new PlanningAlgebra(inspect, bindings, new IisEnvironmentInspector().Observe);
+                var request = from p in ProfileName.Transform(new(args[1]))
+                              from tag in PublicationTag.Transform(new(args[2]))
+                              from env in DeploymentEnvironment.Transform(new(args[3]))
+                              select new PlanInitialInstallation.Request(p, tag, env);
+                return request.Match(Succ: req => PlanInitialInstallation.Get(req).Run(runtime).Match(
+                    Succ: r =>
+                    {
+                        var plan = r.Plan;
+                        output.WriteLine($"Candidate initial installation: {plan.Bindings.Profile.Value} {plan.Composition.Version.Tag.Value} {plan.Bindings.Environment.Value}");
+                        foreach (var application in plan.Applications)
+                            output.WriteLine($"{application.Application.Resource.Value}\t{application.Destination.Value}\t{application.Pool.Value}\t{application.HealthAddress}");
+                        output.WriteLine("Pending checks before deployment: SQL initial state, external app configuration, permissions, hosting runtime and artifact disk capacity.");
+                        output.WriteLine("Read-only candidate. No publication or authorization was performed.");
+                        return 0;
+                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Planning failed. Check source access, configured IIS bindings and prerequisites."); }
         }
         if (args.Length is 4 or 5 && args[0] == "composition" && args[1] == "inspect-tag")
         {
