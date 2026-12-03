@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | prepare-diff PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -412,6 +412,70 @@ public static class CommandLine
                     }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
             }
             catch (Exception) { return Fail("Preparation failed. Check the source, SDK and NuGet configuration."); }
+        }
+        if (args.Length >= 4 && args[0] == "prepare-diff")
+        {
+            var flags = args.Skip(4).ToArray();
+            if (flags.Length > 1 || flags.Any(f => f != "--github-token-stdin"))
+                return Fail("Differential preparation accepts only --github-token-stdin; no --apply, IIS absolution or deployment.");
+            string? token = flags.Length == 1 ? ReadSecret(input) : null;
+            if (flags.Length == 1 && !ValidSecret(token))
+                return Fail("A nonempty GitHub token is required on stdin.");
+            PreparationWorkspaceRegistry? registry = null;
+            bool retained = false;
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var journal = new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra();
+                var planning = new DifferentialPlanningAlgebra(inspect, bindings, journal,
+                    new IisEnvironmentInspector().Observe, new InstalledApplicationInspector().Observe);
+                registry = new PreparationWorkspaceRegistry(token);
+                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+                var preparation = new PreparationAlgebra(sources, registry.Acquire,
+                    builder.Restore, builder.Build, builder.Publish);
+                var runtime = new DifferentialStagingAlgebra(planning, preparation, builder.ObserveArtifacts);
+                var request = from profile in ProfileName.Transform(new(args[1]))
+                              from tag in PublicationTag.Transform(new(args[2]))
+                              from env in DeploymentEnvironment.Transform(new(args[3]))
+                              select new StageDifferentialPreparation.Request(profile, tag, env);
+                return request.Match(Succ: req => StageDifferentialPreparation.Get(req).Run(runtime).Match(
+                    Succ: result =>
+                    {
+                        var staged = result.Stage;
+                        var outputArtifacts = staged.Preparation;
+                        output.WriteLine($"Differential stage: {outputArtifacts.Scope.Candidate.Bindings.Profile.Value} {outputArtifacts.Scope.Candidate.Objective.Version.Tag.Value}");
+                        foreach (var selected in outputArtifacts.Scope.Candidate.Decisions)
+                            output.WriteLine($"{selected.Application.Resource.Value}\t{selected.Operation.Value}");
+                        output.WriteLine("Owned diagnostic workspace: " + outputArtifacts.Workspace.Directory.Value);
+                        foreach (var artifact in outputArtifacts.Applications)
+                            output.WriteLine($"Prepared: {artifact.Application.Resource.Value}\t{artifact.Directory.Value}\t{artifact.Manifest.Files.Count()} files");
+                        output.WriteLine("Changed artifacts re-observed and all previously conserved applications checked again.");
+                        output.WriteLine("No IIS files, services, configuration, SQL or journal were modified. This is not deployment authorization.");
+                        retained = true;
+                        return 0;
+                    }, Fail: _ => Fail("Differential preparation was rejected. Verify live installations, source, journal, selected build and re-observation.")),
+                    Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception)
+            {
+                return Fail("Differential preparation failed. Verify the profile, Git sources, Windows/IIS observations and SDK.");
+            }
+            finally
+            {
+                if (!retained && registry is not null)
+                {
+                    // Clean only workspaces acquired in this invocation, never IIS or
+                    // an operator's installation. Diagnostic artifacts are retained
+                    // only after successful full differential revalidation.
+                    try { registry.DeleteOwnedWorkspaces(); }
+                    catch (Exception) { /* Fail closed; leave forensic workspace. */ }
+                }
+            }
         }
         if (args.Length is 4 or 5 && args[0] == "plan-diff")
         {
