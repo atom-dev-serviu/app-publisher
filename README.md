@@ -22,12 +22,16 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 |---|---|
 | `scope` | Reports the first-cut boundary. |
 | `profile create NAME OWNER/REPO ENV [ENV]` | Registers a repository profile with at least one explicitly selected environment. |
+| `profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply]` | Generates complete environment-specific bindings from verified source, defaults and explicit overrides; preview unless applied. No IIS changes. |
 | `profile get NAME` / `profile list` | Reads registered profiles. |
 | `profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL` | Records an authorized IIS application, URL, physical destination and pool in the selected environment. |
 | `profile bindings NAME ENV` | Reads configured associations. |
 | `version resolve PROFILE TAG` | Resolves the selected latest eligible Composition tag. |
 | `composition inspect DIRECTORY` | Inspects supported AppHost declarations from a local directory; no revision verification. |
 | `composition inspect-tag PROFILE TAG` | Verifies the tagged source, participant tags, recursive gitlinks and topology. |
+| `host check PROFILE TAG ENV [--github-token-stdin]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
+| `database check DATABASE --sql-connection-stdin` | Reads initial SQL catalog metadata using a hidden connection string with TLS certificate validation; never changes the database. |
+| `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
 | `plan PROFILE TAG ENV` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `prepare PROFILE TAG ENV` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
 | `stage PROFILE TAG ENV` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
@@ -53,9 +57,13 @@ profile-demo/
   production.json
 ```
 
-An environment file stores explicit per-application authorized destinations (including physical path and pool), not secrets. The operator may assemble its bindings incrementally; only exact coverage of a discovered Composition is sufficient for planning. There is no environment fallback, implicit creation or requirement to have the other environment. IIS observation must match the stored target; it does not grant permission to publish to a newly observed directory. The local bootstrap creates only Staging and records the derived physical paths/pools. Manual per-resource binding permits existing HTTPS/DNS URLs; automatic generation of customized TLS bindings, DNS or defaults/overrides is not part of this checkpoint.
+An environment file stores explicit per-application authorized destinations (including physical path and pool), not secrets. The operator may assemble its bindings incrementally; only exact coverage of a discovered Composition is sufficient for planning. There is no environment fallback, implicit creation or requirement to have the other environment. IIS observation must match the stored target; it does not grant permission to publish to a newly observed directory. The local bootstrap creates only Staging and records the derived physical paths/pools. Manual per-resource binding permits existing HTTPS/DNS URLs; the [defaults/overrides generator](docs/development/increments/01e-profile-generation.md) materializes complete explicit mappings without changing IIS, DNS or TLS configuration. Customized creation of TLS bindings remains outside the local laboratory bootstrap.
 
 Old flat profile registrations are rejected instead of silently trusting observed IIS configuration. Back up and explicitly recreate/migrate them with the authorized destinations. There is no automatic migration, removal or environment-add/update command in this checkpoint.
+
+### Read-only prerequisites and journal
+
+See [host and SQL diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). The SQL catalog observation is independent of application settings and must not be mistaken for proof that the intended applications connect to that database. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. No real install command yet; the journal does not perform any IIS/SQL effects.
 
 ### Prepare a local IIS laboratory
 
@@ -91,4 +99,4 @@ The CLI is a Hosting realization, not a separate domain or project. Spaces, Work
 
 ## Remaining first-cut work
 
-Actual installation against prepared IIS, prerequisite evidence (SQL initial state, external configuration/SSO, hosting runtime, permissions and operational capacity), durable execution journal, bounded recovery/cancellation, health verification of the real Landing composition and installed-state evidence. The laboratory is local to the operator; CI results do not establish that it is configured, that migrations are reversible or that Landing is operational.
+Actual installation against prepared IIS, integrated prerequisite evidence (external configuration/SSO and binding the SQL check to actual application settings, per-artifact runtime compatibility and final permissions), connecting the durable journal to actual installation effects, bounded recovery/cancellation, health verification of the real Landing composition and installed-state evidence. The laboratory is local to the operator; CI results do not establish that it is configured, that migrations are reversible or that Landing is operational.

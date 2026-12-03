@@ -134,12 +134,13 @@ public sealed class PlanningTests
         var directory = Directory.CreateTempSubdirectory("publisher-journal-");
         try
         {
-            var runtime = new FilePublicationJournal(directory.FullName).CreateAlgebra();
+            var runtime = new FilePublicationJournal(Path.Combine(directory.FullName, "journal")).CreateAlgebra();
             var opened = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime)).Attempt;
             var id = opened.CurrentState.Id;
-            var restarted = new FilePublicationJournal(directory.FullName).CreateAlgebra();
+            var restarted = new FilePublicationJournal(Path.Combine(directory.FullName, "journal")).CreateAlgebra();
             PublicationAttempt Read() => Success(GetPublicationAttempt.Get(new(id)).Run(restarted)).Attempt;
             Assert.Equal(opened, Read());
+            Assert.True(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
             Assert.Equal(opened.GetHashCode(), Read().GetHashCode());
             Fin<RecordPublicationEvent.Response> Event(PublicationEventKind kind, string? resource = null) =>
                 RecordPublicationEvent.Get(new(id, kind, resource is null ? Option<ApplicationResourceReference>.None :
@@ -161,6 +162,7 @@ public sealed class PlanningTests
             Assert.True(Event(PublicationEventKind.StartRequested, "product-b").Match(Succ: _ => false, Fail: _ => true));
             Assert.True(Success(Event(PublicationEventKind.InterventionRequired)).Attempt.InterventionRequired);
             Assert.True(Read().InterventionRequired);
+            Assert.True(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
             Assert.True(Event(PublicationEventKind.RecoveryVerified).Match(Succ: _ => false, Fail: _ => true));
             Assert.Empty(opened.CurrentState.Events); // source snapshot unchanged
         }
@@ -214,6 +216,31 @@ public sealed class PlanningTests
         var other = Success(PublicationAttempt.Transform(new(Success(PublicationAttemptId.Transform(new(Guid.NewGuid()))), manifest, now, [])));
         Assert.True(PublicationAttempt.Evolve(attempt.CurrentState, other.CurrentState).Match(Succ: _ => false, Fail: _ => true));
         Assert.True(PublicationAttempt.Evolve(attempt.CurrentState, original.CurrentState).Match(Succ: _ => false, Fail: _ => true));
+    }
+
+    [Fact]
+    public void Journal_admission_allows_new_attempt_only_after_verified_prestartup_recovery()
+    {
+        var directory = Directory.CreateTempSubdirectory("publisher-admission-");
+        try
+        {
+            var runtime = new FilePublicationJournal(Path.Combine(directory.FullName, "journal")).CreateAlgebra();
+            var first = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime)).Attempt;
+            var id = first.CurrentState.Id;
+            Assert.True(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
+            var failed = Success(RecordPublicationEvent.Get(new(id, PublicationEventKind.FailedBeforeStartup,
+                Option<ApplicationResourceReference>.None)).Run(runtime)).Attempt;
+            var recovering = Success(RecordPublicationEvent.Get(new(id, PublicationEventKind.RecoveryStarted,
+                Option<ApplicationResourceReference>.None)).Run(runtime)).Attempt;
+            Assert.False(runtime.TryAdvance(first, failed).Run()); // stale writer
+            Assert.True(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime).Match(Succ: _ => false, Fail: _ => true));
+            Success(RecordPublicationEvent.Get(new(id, PublicationEventKind.RecoveryVerified,
+                Option<ApplicationResourceReference>.None)).Run(runtime));
+            var next = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime)).Attempt;
+            Assert.NotEqual(id, next.CurrentState.Id);
+            Assert.Empty(next.CurrentState.Events);
+        }
+        finally { directory.Delete(true); }
     }
 
     [Fact]

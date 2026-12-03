@@ -142,6 +142,16 @@ public sealed class LaboratoryTests
             var observed = new IisEnvironmentInspector().Observe(plan.Bindings).Run();
             var accepted = Success(InitialInstallationCandidate.Transform(new(plan.Composition, plan.Bindings, observed)));
             Assert.Equal(2, accepted.Applications.Count());
+            var host = new IisHostPrerequisiteInspector().Observe(accepted).Run();
+            Assert.Equal(2, host.Targets.Length);
+            Assert.True(host.IsElevated);
+            Assert.All(host.Targets, t =>
+            {
+                Assert.True(t.Is64BitPool);
+                Assert.True(t.IntegratedPipeline);
+                Assert.True(t.NoManagedClr);
+                Assert.True(t.PublisherDirectoryAccess);
+            });
             Assert.Equal(2, bindings.List(profile.Name, DeploymentEnvironment.Staging).Run().Length);
             Assert.False(File.Exists(Path.Combine(store.FullName, "profile-" + profile.Name.Value, "production.json")));
             Assert.All(plan.Targets, target =>

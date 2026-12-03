@@ -18,8 +18,11 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [05B](05b-stage-revalidation.md) | Candidate/preparation consistency and re-observation | [47035613051](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035613051) (check run for final result) |
 | [01C](01c-local-laboratory-bootstrap.md) | Optional creation of new local IIS resources and Staging bindings from an observed Composition | [Verified source bootstrap and synthetic real IIS fixture](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47037635884); no real Landing deployment |
 | [01D](01d-authorized-environment-profiles.md) | Nonempty explicit environment selection, per-environment files and authorized physical targets | [Verification](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47040640864); see run result |
+| [01E](01e-profile-generation.md) | Generalized per-environment defaults/overrides and atomic create-only profile generation | [Verified Windows/Linux and IIS fixture](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47061397816) |
+| [04B](04b-host-and-sql-prerequisites.md) | Independent read-only host and SQL observations | [Verification after DB_ID type correction](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062252676); see current result |
+| [07A](07a-publication-journal.md) | Persistent attempt manifest, append-only semantic transitions and first-cut admission | CI pending at this checkpoint |
 | 06 | Actual initial installation and startup | Pending |
-| 07 | Durable journal, cancellation, bounded recovery and installed-state evidence | Pending |
+| 07 | Journal foundation implemented; actual execution integration, cancellation, bounded recovery and installed-state observation | In progress |
 | 08 | Actual Landing local laboratory | Pending |
 
 The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.
@@ -33,6 +36,6 @@ The reports in each increment were recorded at the time of implementation; this 
 
 ## Decisions still provisional
 
-The stable tag syntax and precedence, explicit versioned participant-tag map, same-owner source restriction, non-overwriting profile storage, PAT via stdin, dedicated empty IIS destinations and external application configuration are realizations or conservative candidate restrictions, not new globally ratified scope requirements. Historical tag immutability across runs, real IIS evidence, SQL evidence, runtime/permission checks, protected diagnostics, cancellation and recovery remain work.
+The stable tag syntax and precedence, explicit versioned participant-tag map, same-owner source restriction, non-overwriting profile storage, PAT via stdin, dedicated empty IIS destinations and external application configuration are realizations or conservative candidate restrictions, not new globally ratified scope requirements. Historical tag consistency is now checked within the local journal on admission; independent real IIS/SQL diagnostics and their execution-time integration, protected profile administration, application configuration, cancellation and recovery remain work.
 
 The next implementation boundary is a fail-closed installation execution with durable records written before risky effects and explicit intervention after startup/migration uncertainty. Do not expose a real install command before the boundary is realized and verified. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.

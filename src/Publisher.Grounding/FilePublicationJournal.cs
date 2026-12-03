@@ -20,18 +20,34 @@ public sealed class FilePublicationJournal(string root)
 
     private string PathFor(PublicationAttemptId id) => Path.Combine(directory, "attempt-" + id.Value.ToString("N") + ".json");
 
-    private void CheckRoot(bool create)
+    private void CheckRoot(bool create) => PrivateJournalDirectory.Ensure(directory, create);
+
+    private FileStream Lock(string path)
     {
-        if (create) Directory.CreateDirectory(directory);
-        if (!Directory.Exists(directory)) return;
-        for (DirectoryInfo? dir = new(directory); dir is not null; dir = dir.Parent)
-            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked publication journal paths are unsupported.");
+        if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Linked journal lock is unsupported.");
+        return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    private ImmutableArray<PublicationAttempt> ReadHistory()
+    {
+        var attempts = ImmutableArray.CreateBuilder<PublicationAttempt>();
+        foreach (var path in Directory.EnumerateFiles(directory, "attempt-*.json"))
+        {
+            var name = Path.GetFileNameWithoutExtension(path);
+            if (!Guid.TryParseExact(name["attempt-".Length..], "N", out var id))
+                throw new InvalidDataException("Unexpected publication journal identity.");
+            attempts.Add(Read(Require(PublicationAttemptId.Transform(new(id)))));
+        }
+        return attempts.ToImmutable();
     }
 
     private IO<bool> Create(PublicationAttempt attempt) => IO.lift(() =>
     {
         if (attempt.CurrentState.Events.Any()) throw new InvalidOperationException("A new journal must start before any effect.");
         CheckRoot(true);
+        using var gate = Lock(Path.Combine(directory, ".open.lock"));
+        _ = Require(InitialAttemptAdmission.Transform(new(attempt, ReadHistory())));
         return Write(attempt, overwrite: false);
     });
 
@@ -49,9 +65,7 @@ public sealed class FilePublicationJournal(string root)
             .Match(Succ: next => next == proposed, Fail: _ => false)) return false;
         var destination = PathFor(expected.CurrentState.Id);
         var gatePath = destination + ".lock";
-        if (File.Exists(gatePath) && (File.GetAttributes(gatePath) & FileAttributes.ReparsePoint) != 0)
-            throw new IOException("Linked journal lock is unsupported.");
-        using var gate = new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var gate = Lock(gatePath);
         if (!File.Exists(destination) || Read(expected.CurrentState.Id) != expected) return false;
         return Write(proposed, overwrite: true);
     });
