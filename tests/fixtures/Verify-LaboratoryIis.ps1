@@ -1,5 +1,5 @@
 # Disposable CI only. Local fixture capabilities are never exposed by the production CLI.
-param([Parameter(Mandatory=$true)][string]$TestProject)
+param([Parameter(Mandatory=$true)][string]$TestProject, [switch]$ExecuteApplications)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'This fixture is restricted to disposable Windows GitHub Actions runners.'
@@ -15,8 +15,8 @@ if ($missing.Count -ne 0) {
 $dotnet = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
 $module = Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
 $runtimes = if (Test-Path -LiteralPath $dotnet) { & $dotnet --list-runtimes } else { @() }
-if (-not (Test-Path -LiteralPath $module) -or -not ($runtimes -match '^Microsoft.AspNetCore.App 10\.') -or
-    -not ($runtimes -match '^Microsoft.NETCore.App 10\.')) {
+if ($ExecuteApplications -and (-not (Test-Path -LiteralPath $module) -or -not ($runtimes -match '^Microsoft.AspNetCore.App 10\.') -or
+    -not ($runtimes -match '^Microsoft.NETCore.App 10\.'))) {
     $installer = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-10.0.15-win.exe'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/10.0.15/dotnet-hosting-10.0.15-win.exe' -OutFile $installer
     if ((Get-FileHash -Algorithm SHA512 -LiteralPath $installer).Hash -ne '48dd82516cae1296fe8e6e6c0fbeb4a00033951966373bc1e8309ecd1e02f9f344db701dadb2344568d7ae86ef968439a4708fef5df3cf742d207cf585b5bf5e') {
@@ -33,8 +33,12 @@ if (-not (Test-Path -LiteralPath $module) -or -not ($runtimes -match '^Microsoft
 Start-Service WAS
 Start-Service W3SVC
 $env:APP_PUBLISHER_TEST_IIS = 'true'
+if ($ExecuteApplications) { $env:APP_PUBLISHER_TEST_IIS_EXECUTION = 'true' }
 try {
     & dotnet run --project $TestProject -c Release --no-build
     if ($LASTEXITCODE -ne 0) { throw 'IIS integration test run failed.' }
-} finally { Remove-Item Env:APP_PUBLISHER_TEST_IIS -ErrorAction SilentlyContinue }
+} finally {
+    Remove-Item Env:APP_PUBLISHER_TEST_IIS -ErrorAction SilentlyContinue
+    Remove-Item Env:APP_PUBLISHER_TEST_IIS_EXECUTION -ErrorAction SilentlyContinue
+}
 exit 0

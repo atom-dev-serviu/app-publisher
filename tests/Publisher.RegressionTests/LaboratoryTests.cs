@@ -155,6 +155,9 @@ public sealed class LaboratoryTests
             Assert.False(File.Exists(Path.Combine(store.FullName, "profile-" + profile.Name.Value, "production.json")));
             Assert.All(plan.Targets, target =>
             {
+                if (RunAppCmd("list", "apppool", target.Pool.Value, "/text:state") == "Started")
+                    RunAppCmd("stop", "apppool", "/apppool.name:" + target.Pool.Value);
+                LoopbackIisInstallation.RequireSite(target, stopped: true);
                 Assert.Equal("Stopped", RunAppCmd("list", "site", target.Binding.Application.SiteName, "/text:state"));
                 Assert.Empty(Directory.EnumerateFileSystemEntries(target.Destination.Value));
                 Assert.True(WindowsDirectoryAccess.CanMaterialize(target.Destination.Value));

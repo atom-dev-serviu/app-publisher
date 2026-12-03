@@ -97,7 +97,7 @@ public sealed class TaggedCompositionTests
     [InlineData(false, true)]
     public void Real_dotnet_preparation_requires_every_application_to_publish(bool failSecond, bool unhealthy)
     {
-        if (unhealthy && Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") != "true") return;
+        if (unhealthy && Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") != "true") return;
         var fixture = Directory.CreateTempSubdirectory("publisher-build-");
         PreparationWorkspaceRegistry? registry = null;
         try
@@ -193,7 +193,7 @@ public sealed class TaggedCompositionTests
                     Assert.Contains("ASPNETCORE_ENVIRONMENT", config);
                     Assert.Contains("Staging", config);
                 }
-                if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") == "true")
+                if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true")
                     ExerciseIisInstallation(fixture.FullName, registry, builder, prepared, unhealthy,
                         () => Success(PrepareComposition.Get(new(nameValue, Success(PublicationTag.Transform(new("v0.1"))),
                             DeploymentEnvironment.Staging)).Run(runtime)).Preparation);

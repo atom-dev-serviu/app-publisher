@@ -1,6 +1,7 @@
 name: Publisher verification
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -8,6 +9,7 @@ permissions:
 jobs:
   verify:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -25,6 +27,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests
+      - name: Verify synthetic IIS installation and health
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests -ExecuteApplications
       - name: Verify synthetic SQL initial state
         if: runner.os == 'Linux'
         shell: bash

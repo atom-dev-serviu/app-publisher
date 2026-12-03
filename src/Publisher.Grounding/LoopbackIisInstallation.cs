@@ -26,7 +26,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-            Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") != "true")
+            Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") != "true")
             throw new InvalidOperationException("The grounded loopback executor is restricted to disposable Windows IIS CI.");
         if (accepted is not null) throw new InvalidOperationException("Execution adapter is single-use.");
         _ = registry.RequireOwned(stage.Preparation.Workspace);
@@ -139,7 +139,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
             throw new InvalidOperationException("Effect target is not part of the accepted staged installation.");
     }
 
-    private static void RequireSite(PlannedApplication target, bool stopped, bool requireWorker = false)
+    internal static void RequireSite(PlannedApplication target, bool stopped, bool requireWorker = false)
     {
         var site = target.Binding.Application.SiteName;
         var pool = target.Pool.Value;

@@ -21,7 +21,7 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [01E](01e-profile-generation.md) | Generalized per-environment defaults/overrides and atomic create-only profile generation | [Verified Windows/Linux and IIS fixture](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47061397816) |
 | [04B](04b-host-and-sql-prerequisites.md) | Independent read-only host and SQL observations | [Verification after DB_ID type correction](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062252676); see current result |
 | [07A](07a-publication-journal.md) | Persistent attempt manifest, append-only semantic transitions and first-cut admission | [Verified Windows/Linux, real IIS and SQL](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062587603) |
-| [06A](06a-installation-execution.md) | Journaled execution, exact copy/verification, bounded pre-start recovery, isolated loopback startup and real HTTP checks | [Disposable integration verification](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47066787263); check result; production Hosting not connected |
+| [06A](06a-installation-execution.md) | Journaled execution, exact copy/verification, bounded pre-start recovery, isolated loopback startup and real HTTP checks | [06A report](06a-installation-execution.md) records the failed initial Windows inspection and corrective implementation; current integration verification pending; production Hosting not connected |
 | 07 | Journal integrated in execution Feature; cooperative cancellation and pre-start recovery realized; actual configuration and crash reconciliation remain | In progress |
 | 08 | Actual Landing local laboratory | Pending |
 
