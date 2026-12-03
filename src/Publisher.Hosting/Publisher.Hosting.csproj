@@ -10,4 +10,8 @@
   <ItemGroup>
     <ProjectReference Include="../Publisher.Grounding/Publisher.Grounding.csproj" />
   </ItemGroup>
+  <!-- Diagnostic experiment only. Never use this to produce a distributed candidate. -->
+  <ItemGroup Condition="'$(PublishAot)' == 'true' and '$(PublisherDiagnosticDisableGenericCycleDetection)' == 'true'">
+    <IlcArg Include="--maxgenericcycle:-1" />
+  </ItemGroup>
 </Project>
