@@ -4,17 +4,6 @@ using VSlices.Spaces;
 
 namespace Publisher.Spaces.Definitions;
 
-// Raw observation produced by a read-only adapter, never by a journal alone.
-// Files contain only path, hash and length; owner configuration values are not read.
-public sealed record ObservedInstalledApplication(string Resource,
-    ImmutableArray<ArtifactFileObservation> ManagedFiles,
-    bool OperationalConfigurationPresent, bool Healthy);
-
-// This evidence is injected by an explicitly reviewed compatibility authority.
-// The CLI does not manufacture or accept it in Corte 02's initial read-only slice.
-public sealed record ReviewedUpgradeEvidence(string Resource, string FromCommit,
-    string ToCommit, bool MigrationAdmissible, bool PriorCompositionRequirementsPreserved);
-
 public sealed record DifferentialOperationKind : MaintainedSpace<DifferentialOperationKind>,
     Transformable<DifferentialOperationKind.Input, DifferentialOperationKind>
 {
@@ -138,6 +127,14 @@ public sealed record DifferentialPublicationCandidate : DiscreteSpace<Differenti
             }
             if (entries.Count == 0)
             {
+                // An empty unowned destination is the only admissible first install.
+                // Any contradictory installed-file observation is a blocker.
+                if (input.Observed.Any(o => o.Resource == resource.Value))
+                {
+                    accepted.Add(Decide(DifferentialOperationKind.Block,
+                        "Unrecognized installed-file observation at a destination without publication evidence."));
+                    continue;
+                }
                 accepted.Add(target[0].DirectoryEmpty
                     ? Decide(DifferentialOperationKind.Install, "Empty authorized destination without recorded installation.")
                     : Decide(DifferentialOperationKind.Block, "Nonempty destination has no successful Publisher installation evidence."));
@@ -175,7 +172,20 @@ public sealed record DifferentialPublicationCandidate : DiscreteSpace<Differenti
                     "Verified installation already contains the exact required participant commit; no build/copy/restart.", oldId, oldCommit));
                 continue;
             }
-            int comparison = required.Tag.NumericVersion.CompareTo(latest.Revision.Tag.NumericVersion);
+            var priorVersion = PublicationTag.Transform(new(latest.Revision.Tag.Value));
+            var nextVersion = PublicationTag.Transform(new(required.Tag.Value));
+            if (priorVersion.IsFail || nextVersion.IsFail)
+            {
+                accepted.Add(Decide(DifferentialOperationKind.Block,
+                    "Participant tag version order is unknown; a Git commit SHA cannot establish upgrade order.",
+                    oldId, oldCommit));
+                continue;
+            }
+            var previousNumeric = priorVersion.Match(Succ: v => v.NumericVersion,
+                Fail: _ => throw new InvalidOperationException());
+            var requiredNumeric = nextVersion.Match(Succ: v => v.NumericVersion,
+                Fail: _ => throw new InvalidOperationException());
+            int comparison = requiredNumeric.CompareTo(previousNumeric);
             if (comparison <= 0)
             {
                 accepted.Add(Decide(DifferentialOperationKind.Block,
@@ -215,7 +225,9 @@ public sealed record DifferentialPublicationCandidate : DiscreteSpace<Differenti
             !target.PoolMembers.IsDefault && target.PoolMembers.Length == 1 &&
             target.PoolMembers[0].Equals(expected, StringComparison.OrdinalIgnoreCase) &&
             directories.Count(v => v.Name.Equals(root, StringComparison.OrdinalIgnoreCase) &&
-                v.PhysicalPath.Equals(binding.Destination.Value, StringComparison.OrdinalIgnoreCase)) == 1;
+                v.PhysicalPath.Equals(binding.Destination.Value, StringComparison.OrdinalIgnoreCase)) == 1 &&
+            !directories.Any(v => !v.Name.Equals(root, StringComparison.OrdinalIgnoreCase) &&
+                v.PhysicalPath.Equals(binding.Destination.Value, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IntegrityMatches(ArtifactManifest manifest, DeploymentEnvironment environment,
