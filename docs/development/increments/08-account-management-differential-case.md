@@ -37,6 +37,28 @@ El AppHost de Account Management introduce `account-management-hosting`, que esp
 
 Los puntos 1–6 son los primeros incrementos de semántica/planificación. Los puntos 7–8 requieren mecanismos y pruebas adicionales; no se declaran realizados con solo tener un modelo.
 
+## 2.1. SHA concreto indicado para account-service (seguimiento del 2026-12-03)
+
+Hernán identificó expresamente **`a2eef3080964cf2c678e070295043894910aaa9d`** como el commit de `atom-dev-serviu/account-service` que interesa considerar. GitHub confirma que corresponde al `main` actual de ese repositorio. Su commit puntual (PR #39) añade `refrendacion.propuestas2@serviu.cl` como segundo analista de prueba para Propuestas, manteniendo las restricciones del seed de cuentas de test.
+
+**Este SHA no es todavía el gitlink de Account Management Composition:** sus árboles actuales de `main`, al igual que Landing Composition, siguen fijando `8d3842f287e0c5cbf64f873097f38ca1f7625636`. Comparar ese pin con `a2eef308...` en el repositorio propietario arroja **34 commits por delante, 0 por detrás**. La diferencia acumulada incluye modificaciones de cuentas, verificación/autorización y archivos de migración SQL Server, por ejemplo `20261126120000_ExternalAccountsV1.cs` y `20261128150000_PaymentRequestReviewerSpecifications.cs`. **El último commit no representa la totalidad del cambio entre las dos revisiones.**
+
+Dos escenarios deben permanecer diferenciados:
+
+| Escenario | Resultado seguro del planificador |
+| --- | --- |
+| Compositions como están efectivamente fijadas en `main` | `4 × Conserve` + `1 × Install`, condicionado a evidencia de instalación e integridad |
+| Objetivo hipotético de Account Management con `account-service@a2eef308...` y Landing ya instalado con `8d3842f2...` | `3 × Conserve` + `1 × Install` + `1 × Block` para Accounts; **no ejecutar actualización implícita** |
+
+El segundo caso queda incorporado como prueba sintética del SHA **realmente solicitado**, no como afirmación de que la Composition propietaria ya lo referencie. Su tag de participante en la fixture es ficticio y **no acredita** un tag publicado ni un orden de versiones válido.
+
+Para convertirlo en un `Update` admisible faltan como mínimo: cambio explícito y trazable del gitlink/versionado de la Composition objetivo; verificación de tags y commits propietarios; evidencia de preservación de los contratos de Landing; revisión de migraciones y datos de cuenta en el entorno de destino; y aprobación/observación operacional correspondiente. No se han realizado cambios a la Composition, base de datos ni instalaciones reales.
+
+Referencias de inspección:
+- [Commit solicitado de Account Service](https://github.com/atom-dev-serviu/account-service/commit/a2eef3080964cf2c678e070295043894910aaa9d)
+- [Comparación pin de Landing → SHA solicitado](https://github.com/atom-dev-serviu/account-service/compare/8d3842f287e0c5cbf64f873097f38ca1f7625636...a2eef3080964cf2c678e070295043894910aaa9d)
+- [Account Management Composition](https://github.com/atom-dev-serviu/account-management-composition/tree/main)
+
 ## 3. Límite operacional que no debe ocultarse
 
 Los AppHosts son escenarios **Development/Testing desechables**, no contratos de publicación QA/PROD. En Account Management el AppHost enlaza `AccountManagement__LandingUrl` y configura `Landing__AccountManagementUrl` para navegación.
