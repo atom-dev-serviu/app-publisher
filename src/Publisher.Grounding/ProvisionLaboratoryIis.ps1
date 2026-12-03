@@ -87,8 +87,10 @@ try {
 
     # No changes have been made before this point.
     $stage = 'create new directories and IIS configuration'
+    if (Test-Path -LiteralPath $root) { throw 'The laboratory root appeared after preflight.' }
     New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
     foreach ($site in $sites) {
+        if (Test-Path -LiteralPath ([string]$site.Path)) { throw 'An application directory appeared after preflight.' }
         New-Item -ItemType Directory -Path ([string]$site.Path) -ErrorAction Stop | Out-Null
         $pool = $manager.ApplicationPools.Add([string]$site.Pool)
         $pool.ManagedRuntimeVersion = ''

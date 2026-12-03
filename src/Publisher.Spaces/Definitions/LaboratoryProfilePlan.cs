@@ -30,8 +30,8 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
     {
         if (input.Profile is null || input.Topology is null || input.Root is null || input.FirstPort is null)
             return Error.New("Laboratory profile, topology, new root and first port are required.");
-        if (input.Root.Value[3..].Split('\\').Any(p => p.Contains('~') || IsDeviceName(p)))
-            return Error.New("Laboratory root must not use Windows device names or short-path aliases.");
+        if (input.Root.Value[3..].Split('\\').Any(p => p.Any(c => c is '~' or '[' or ']' or '`') || IsDeviceName(p)))
+            return Error.New("Laboratory root must not use Windows device names, short-path aliases or wildcard syntax.");
         if ((long)input.FirstPort.Value + input.Topology.Applications.Count() - 1 > 65535)
             return Error.New("The consecutive laboratory ports exceed 65535.");
 

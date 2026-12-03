@@ -21,3 +21,7 @@ jobs:
       - run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
       - run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
       - run: dotnet artifacts/publisher/app-publisher.dll scope
+      - name: Verify synthetic empty IIS laboratory
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -PublisherDll artifacts/publisher/app-publisher.dll
