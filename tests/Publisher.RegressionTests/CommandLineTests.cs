@@ -85,6 +85,34 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public void Differential_journal_can_be_inspected_but_cannot_be_mutated_from_the_cli()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "publisher-diff-cli-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            Assert.Equal(0, CommandLine.Run(["--help"], output, error));
+            Assert.Contains("publication diff list", output.ToString());
+            Assert.Contains("publication diff status ATTEMPT_ID", output.ToString());
+            output.GetStringBuilder().Clear();
+            Assert.Equal(0, CommandLine.Run(["publication", "diff", "list"], output, error, profileDirectory: directory));
+            Assert.Contains("No recorded differential publication attempts", output.ToString());
+            output.GetStringBuilder().Clear();
+
+            using var input = new StringReader("never-read-secret");
+            Assert.Equal(2, CommandLine.Run(["publication", "diff", "status", Guid.NewGuid().ToString("D")],
+                output, error, profileDirectory: directory, input: input));
+            Assert.Contains("not found", error.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("never-read-secret", input.ReadLine());
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Unknown_command_fails_without_claiming_publication()
     {
         using var output = new StringWriter();

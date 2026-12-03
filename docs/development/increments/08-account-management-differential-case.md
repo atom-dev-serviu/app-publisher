@@ -113,3 +113,11 @@ La primera preparación diferencial ya se modela separadamente de `PreparedCompo
 `StageDifferentialPreparation` vuelve a inspeccionar Composition, bindings, historial de intentos, IIS, integridad/salud instalada y hashes de artefactos, además de comprobar capacidad de disco observada para los seleccionados. La CLI expone **`prepare-diff`**, que deja únicamente artefactos nuevos en un workspace propio sin publicar a IIS. La ejecución permanece pendiente; la nueva configuración de navegación de Landing continúa siendo responsabilidad explícita del operador.
 
 [Detalle de 08C y alcance de las pruebas](08c-selective-differential-preparation.md).
+
+## 9. Incremento 08D — protocolo y journal diferencial
+
+Se incorporó la máquina de estados `DifferentialPublicationAttempt`, separada de la de instalación inicial, y `DifferentialAttemptManifest`, que conserva las cinco identidades y permite archivos publicables solo para las operaciones `Install`. El primer protocolo ejecutable excluye por ahora `Update`. Una ejecución debe registrar intención de copia, verificación, handoff de configuración, arranque, salud, reverificación de los cuatro `Conserve`, limpieza del workspace y resultado terminal.
+
+`FileDifferentialPublicationJournal` registra instantáneas `diff-attempt-*.json`, comparte el lock de admisión inicial y aplica compare-and-replace para cada evento. La lista y consulta de estos intentos se exponen por `publication diff list/status` sin permisos para editar eventos.
+
+`ExecuteDifferentialInstallation` orquesta estas capacidades en Work, con pruebas sintéticas de éxito, errores antes/después del handoff, recuperación acotada e incertidumbre de journal. **No se ha conectado todavía un adapter real para copiar, iniciar o verificar la nueva aplicación en IIS**. La documentación completa está en [08D — admisión y protocolo diferencial](08d-differential-execution-journal.md).

@@ -35,6 +35,7 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `configuration generate PROFILE TAG ENV [--github-token-stdin]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
 | `publication list` | Lists local recorded attempts, including unresolved operations; no mutation or liveness claim. |
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
+| `publication diff list` / `publication diff status ATTEMPT_ID` | Read-only inspection of the separate differential journal, including unresolved-intent warnings. No mutation or recovery command. |
 | `plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `plan-diff PROFILE TAG ENV [--github-token-stdin]` | Read-only differential candidate from verified tagged Composition, protected journal, actual IIS bindings, installed file hashes, owner configuration presence and live HTTP health. Prints Conserve / Install / Block / review-gated Update; never prepares or deploys. An unsafe candidate exits nonzero. |
 | `prepare-diff PROFILE TAG ENV [--github-token-stdin]` | Builds only the Install / review-admissible Update applications in an owned diagnostic workspace; re-verifies source, bindings, journal, IIS, managed-file integrity, health and produced artifacts. Never installs, restarts or changes IIS/SQL. Block and no-op candidates never build. |
@@ -45,6 +46,12 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
 ENV is explicitly `Staging` or `Production`. `plan`, `plan-diff`, `prepare-diff` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
+
+## Corte 02 — Incremento 08D: admisión y protocolo de ejecución diferencial
+
+Se agregó un **journal diferencial separado** (`diff-attempt-*.json`) para la ejecución **solo de instalaciones nuevas**, con manifiesto de cobertura completa que distingue `Conserve` de `Install`, admisión exclusiva compartiendo el lock de apertura del journal inicial, transiciones CAS y recuperación acotada. El journal de Corte 01 **no cambia de formato**.
+
+`ExecuteDifferentialInstallation` (Work) realiza el protocolo selectivo con capacidades de ejecución abstractas y pruebas sintéticas de orden, fallos y prohibición de tocar los recursos conservados. **Todavía no existe un adapter operativo ni comando `publish-diff --apply` para desplegar en IIS**, y un éxito simulado de Work no es una instalación real. Hasta incorporar la lectura de instalaciones diferenciales exitosas al planificador, todo intento diferencial sin recuperación verificada bloquea nuevas planificaciones y publicaciones iniciales en ese journal. Consultar [08D — seguridad y límites](docs/development/increments/08d-differential-execution-journal.md).
 
 ## Corte 02 — Incremento 08C: preparación diferencial selectiva
 
