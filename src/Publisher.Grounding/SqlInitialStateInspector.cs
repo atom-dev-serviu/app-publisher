@@ -32,7 +32,8 @@ public sealed class SqlInitialStateInspector(string connection)
             Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_SQL") != "true" ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true"))
             throw new InvalidOperationException("SQL fixture inspection is restricted to disposable loopback CI.");
-        settings.Encrypt = SqlConnectionEncryptOption.Mandatory;
+        if (settings.Encrypt != SqlConnectionEncryptOption.Strict)
+            settings.Encrypt = SqlConnectionEncryptOption.Mandatory;
         settings.TrustServerCertificate = fixture;
         settings.Pooling = false;
         settings.PersistSecurityInfo = false;
@@ -44,7 +45,7 @@ public sealed class SqlInitialStateInspector(string connection)
         using var command = sql.CreateCommand();
         command.CommandTimeout = 20;
         command.CommandText = """
-            SELECT DB_NAME(), DB_ID(),
+            SELECT DB_NAME(), CONVERT(int, DB_ID()),
                 CONVERT(bit, CASE WHEN DATABASEPROPERTYEX(DB_NAME(), 'Updateability') = 'READ_WRITE' THEN 1 ELSE 0 END),
                 CONVERT(bit, CASE WHEN USER_NAME() = 'dbo' THEN 1 ELSE 0 END),
                 (SELECT COUNT_BIG(*) FROM sys.objects WHERE is_ms_shipped = 0),
