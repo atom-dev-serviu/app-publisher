@@ -78,7 +78,14 @@ public sealed class IisEnvironmentInspector
             throw new TimeoutException("Environment inspection timed out.");
         }
         _ = stderr.GetAwaiter().GetResult();
-        if (process.ExitCode != 0) throw new InvalidOperationException("Environment inspection command failed. Check IIS permissions and SDK installation.");
+        if (process.ExitCode != 0)
+        {
+            // Do not expose object names, paths, arbitrary process output or configuration values.
+            string operation = arguments.Length >= 2 && arguments[0] == "list" &&
+                new[] { "app", "apppool", "site", "vdir", "wp", "config" }.Contains(arguments[1])
+                ? "list " + arguments[1] : "inspection";
+            throw new InvalidOperationException($"Environment inspection command failed ({operation}, exit {process.ExitCode}). Check IIS permissions and SDK installation.");
+        }
         return stdout.GetAwaiter().GetResult();
     }
 }

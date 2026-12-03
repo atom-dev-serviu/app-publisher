@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text;
+using System.Text.Json;
 using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Publications;
@@ -86,9 +88,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
                 using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
                 if (response.StatusCode == HttpStatusCode.OK)
                 {
-                    RequireSite(target, stopped: false);
-                    if (IisEnvironmentInspector.Run(AppCmd, ["list", "wp", "/apppool.name:" + target.Pool.Value, "/text:WP.NAME"]).Trim() == "")
-                        throw new InvalidOperationException("Health response has no observed worker in the authorized pool.");
+                    RequireSite(target, stopped: false, requireWorker: true);
                     return LanguageExt.Prelude.unit;
                 }
             }
@@ -139,7 +139,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
             throw new InvalidOperationException("Effect target is not part of the accepted staged installation.");
     }
 
-    private static void RequireSite(PlannedApplication target, bool stopped)
+    private static void RequireSite(PlannedApplication target, bool stopped, bool requireWorker = false)
     {
         var site = target.Binding.Application.SiteName;
         var pool = target.Pool.Value;
@@ -148,38 +148,41 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
             address.AbsolutePath != "/" || pool != site || !site.StartsWith("AppPublisher-Lab-ci-", StringComparison.Ordinal) ||
             site.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
             throw new InvalidOperationException("Only isolated fixture root sites with exact loopback HTTP bindings are supported.");
-        string Query(params string[] args) => IisEnvironmentInspector.Run(AppCmd, args).Trim();
-        var siteApps = IisEnvironmentInspector.Lines(Query("list", "app", "/site.name:" + site, "/text:APP.NAME"));
-        var poolApps = IisEnvironmentInspector.Lines(Query("list", "app", "/apppool.name:" + pool, "/text:APP.NAME"));
-        string app = site + "/";
-        if (siteApps.Length != 1 || poolApps.Length != 1 || siteApps[0] != app || poolApps[0] != app)
-            throw new IOException("IIS site or pool is not dedicated to the planned application.");
-        var directories = IisEnvironmentInspector.Lines(Query("list", "vdir", "/app.name:" + app, "/text:VDIR.NAME"));
-        if (directories.Length != 1 || directories[0] != app)
-            throw new IOException("Unexpected virtual directories in the installation target.");
-        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.ExpandEnvironmentVariables(
-            Query("list", "vdir", app, "/text:physicalPath"))));
-        if (!path.Equals(target.Destination.Value, StringComparison.OrdinalIgnoreCase) ||
-            Query("list", "site", site, "/text:bindings") != $"http/127.0.0.1:{address.Port}:" ||
-            !Query("list", "site", site, "/text:serverAutoStart").Equals("false", StringComparison.OrdinalIgnoreCase) ||
-            !Query("list", "apppool", pool, "/text:autoStart").Equals("false", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Observed IIS path, binding or auto-start configuration differs from the accepted isolated target.");
-        // A dedicated root site must not share or nest inside another site's
-        // physical tree: that could expose copied content before our startup intent.
-        foreach (var other in IisEnvironmentInspector.Lines(Query("list", "vdir", "/text:VDIR.NAME")))
+        VerifiedArtifactMaterializer.RequireUnlinkedDirectory(target.Destination.Value);
+        using var resource = typeof(LoopbackIisInstallation).Assembly.GetManifestResourceStream("Publisher.Grounding.VerifyIsolatedIisTarget.ps1")
+            ?? throw new IOException("Embedded target observation is missing.");
+        using var reader = new StreamReader(resource);
+        var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32",
+            "WindowsPowerShell", "v1.0", "powershell.exe");
+        var start = new ProcessStartInfo(powershell) { UseShellExecute = false, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            Convert.ToBase64String(Encoding.Unicode.GetBytes(reader.ReadToEnd())) }) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new IOException("Unable to observe isolated IIS target.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.StandardInput.Write(JsonSerializer.Serialize(new
         {
-            if (other.Equals(app, StringComparison.OrdinalIgnoreCase)) continue;
-            var otherPath = Environment.ExpandEnvironmentVariables(Query("list", "vdir", other, "/text:physicalPath"));
-            if (!Path.IsPathFullyQualified(otherPath) || otherPath.Contains('%') ||
-                VerifiedArtifactMaterializer.Overlaps(path, otherPath))
-                throw new IOException("Another IIS virtual directory overlaps or cannot be resolved.");
+            Site = site, Pool = pool, Path = target.Destination.Value, Port = address.Port,
+            Stopped = stopped, RequireWorker = requireWorker
+        }));
+        process.StandardInput.Close();
+        if (!process.WaitForExit(30_000))
+        {
+            process.Kill(entireProcessTree: true); // read-only observation, not startup
+            process.WaitForExit();
+            throw new TimeoutException("IIS target observation timed out.");
         }
-        VerifiedArtifactMaterializer.RequireUnlinkedDirectory(path);
-        string expectedState = stopped ? "Stopped" : "Started";
-        if (Query("list", "site", site, "/text:state") != expectedState ||
-            Query("list", "apppool", pool, "/text:state") != expectedState ||
-            (stopped && Query("list", "wp", "/apppool.name:" + pool, "/text:WP.NAME") != ""))
-            throw new IOException("Observed IIS site, pool or worker state is not safe for the requested operation.");
+        string status = stdout.GetAwaiter().GetResult().Trim();
+        string diagnostic = stderr.GetAwaiter().GetResult().Trim();
+        if (process.ExitCode != 0 || status != "IIS_TARGET_VERIFIED")
+        {
+            // The fixed script emits only stage labels. Never echo arbitrary process output.
+            string[] stages = ["parse", "load IIS administration", "local configuration", "dedicated site and pool",
+                "binding and auto-start", "physical path", "foreign virtual directories", "site pool and worker state"];
+            string phase = stages.FirstOrDefault(s => diagnostic == "IIS target observation failed: " + s) ?? "unknown";
+            throw new IOException("IIS target observation failed at " + phase + ".");
+        }
     }
 
     private static void StartObject(string type, string property, string name)

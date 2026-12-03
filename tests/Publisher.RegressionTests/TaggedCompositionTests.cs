@@ -240,11 +240,18 @@ public sealed class TaggedCompositionTests
             var plan = Success(InitialInstallationCandidate.Transform(new(lab.Composition, lab.Bindings, observed)));
             var stage = Success(StagedInitialInstallation.Transform(new(plan, prepared, observed, builder.ObserveArtifacts(prepared).Run())));
             var journal = new FilePublicationJournal(Path.Combine(fixture, "journal")).CreateAlgebra();
+            PublicationAttemptId? cancelledId = null;
+            var cancelJournal = new Publisher.Work.Publications.PublicationJournalAlgebra(journal.NewId, journal.Now,
+                attempt => journal.TryCreate(attempt).Map(written =>
+                {
+                    if (written) cancelledId = attempt.CurrentState.Id;
+                    return written;
+                }), journal.Find, journal.TryAdvance);
             // First, prove recovery on actual file copies with a cancellation
             // before the first startup. The failed workspace remains diagnostic evidence.
             using var cancel = new CancellationTokenSource();
-            var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(journal);
-            var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(journal,
+            var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(cancelJournal);
+            var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(cancelJournal,
                 baseRuntime.Revalidate, (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
                 {
                     if (target.Application.Resource == plan.Applications.Last().Application.Resource) cancel.Cancel();
@@ -253,6 +260,11 @@ public sealed class TaggedCompositionTests
                 baseRuntime.CleanupWorkspace, baseRuntime.CancellationRequested);
             var cancelled = ExecuteInitialInstallation.Get(new(stage)).Run(cancelling);
             Assert.True(cancelled.IsFail, cancelled.Match(Succ: _ => "", Fail: e => e.ToString()));
+            Assert.True(cancelledId is not null, cancelled.Match(Succ: _ => "", Fail: e => e.ToString()));
+            var recovered = Success(GetPublicationAttempt.Get(new(cancelledId!)).Run(journal)).Attempt;
+            Assert.True(recovered.RecoveryVerified, cancelled.Match(Succ: _ => "", Fail: e => e.ToString()));
+            Assert.False(recovered.StartupMayHaveOccurred);
+            Assert.Equal(2, recovered.CurrentState.Events.Count(e => e.Kind == PublicationEventKind.CopyVerified));
             Assert.All(lab.Targets, target =>
             {
                 Assert.Empty(Directory.EnumerateFileSystemEntries(target.Destination.Value));
