@@ -69,7 +69,7 @@ public sealed class AppHostInspector
             m.Expression.ToString() == "DistributedApplication" && m.Name.Identifier.ValueText == "CreateBuilder").ToArray();
         if (builders.Length != 1) throw Invalid("Expected one top-level DistributedApplication.CreateBuilder declaration.");
         var builder = builders[0].Identifier.ValueText;
-        var allowedBuilder = new HashSet<string>(["AddProject", "AddSqlServer", "Environment", "Build"], StringComparer.Ordinal);
+        var allowedBuilder = new System.Collections.Generic.HashSet<string>(["AddProject", "AddSqlServer", "Environment", "Build"], StringComparer.Ordinal);
         foreach (var id in unit.DescendantNodes().OfType<IdentifierNameSyntax>().Where(x => x.Identifier.ValueText == builder))
             if (id.Parent is not MemberAccessExpressionSyntax member || member.Expression.Span != id.Span ||
                 !allowedBuilder.Contains(member.Name.Identifier.ValueText))
@@ -88,10 +88,10 @@ public sealed class AppHostInspector
             if (!infrastructure.TryAdd(variable, Literal(i))) throw Invalid("Duplicate infrastructure variable.");
         }
 
-        var aliases = new HashSet<string>(StringComparer.Ordinal);
+        var aliases = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
         var declared = new List<(string Resource, string Project, string Health, string? Variable, string[] Waits)>();
-        var handled = new HashSet<int>();
-        var supportedMethods = new HashSet<string>(["WithHttpEndpoint", "WithHttpsEndpoint", "WithReference",
+        var handled = new System.Collections.Generic.HashSet<int>();
+        var supportedMethods = new System.Collections.Generic.HashSet<string>(["WithHttpEndpoint", "WithHttpsEndpoint", "WithReference",
             "WithEnvironment", "WaitFor", "WithHttpHealthCheck"], StringComparer.Ordinal);
         foreach (var i in invocations.Where(i => Method(i) == "AddProject"))
         {

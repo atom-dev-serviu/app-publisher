@@ -48,7 +48,7 @@ public sealed record CompositionTopology : DiscreteSpace<CompositionTopology>,
         // installed or started by the Publisher.
         var remaining = applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal).ToList();
         var order = new List<ApplicationResourceReference>();
-        var completed = new HashSet<ApplicationResourceReference>();
+        var completed = new System.Collections.Generic.HashSet<ApplicationResourceReference>();
         while (remaining.Count != 0)
         {
             var next = remaining.FirstOrDefault(a => a.ApplicationWaits.All(completed.Contains));
@@ -59,8 +59,8 @@ public sealed record CompositionTopology : DiscreteSpace<CompositionTopology>,
         }
 
         return new CompositionTopology(
-            LanguageExt.Prelude.Seq(applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal).ToArray()),
-            LanguageExt.Prelude.Seq(order.ToArray()));
+            LanguageExt.Prelude.Seq<CompositionApplication>(applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal).ToArray()),
+            LanguageExt.Prelude.Seq<ApplicationResourceReference>(order.ToArray()));
     }
 
     private static Fin<Seq<T>> Parse<T>(IEnumerable<string> values, Func<string, Fin<T>> transform)
@@ -70,7 +70,7 @@ public sealed record CompositionTopology : DiscreteSpace<CompositionTopology>,
         foreach (var value in values)
             transform(value).Match(Succ: v => { result.Add(v); return true; },
                 Fail: e => { errors.Add(e.ToString()); return false; });
-        return errors.Count == 0 ? Fin.Succ(LanguageExt.Prelude.Seq(result.ToArray()))
+        return errors.Count == 0 ? Fin.Succ(LanguageExt.Prelude.Seq<T>(result.ToArray()))
             : Fin.Fail<Seq<T>>(Error.New(string.Join(Environment.NewLine, errors)));
     }
 }
