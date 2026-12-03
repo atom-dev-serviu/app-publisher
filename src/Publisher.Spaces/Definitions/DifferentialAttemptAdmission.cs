@@ -90,8 +90,8 @@ public sealed record DifferentialAttemptAdmission : DiscreteSpace<DifferentialAt
             var tags = version.Participants.Select(p =>
                 (Repository: p.Source.Repository.Value, Tag: p.Tag.Value,
                     Object: p.TagObject.Value, Commit: p.Source.Commit.Value))
-                .Append((version.Version.Repository.Value, version.Version.Tag.Value,
-                    version.Version.TagObject.Value, version.Version.TargetObject.Value));
+                .Append((Repository: version.Version.Repository.Value, Tag: version.Version.Tag.Value,
+                    Object: version.Version.TagObject.Value, Commit: version.Version.TargetObject.Value));
             foreach (var entry in tags)
             {
                 var key = (entry.Repository, entry.Tag);

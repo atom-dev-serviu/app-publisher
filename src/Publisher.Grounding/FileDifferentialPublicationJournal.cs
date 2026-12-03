@@ -137,7 +137,7 @@ public sealed class FileDifferentialPublicationJournal(string root)
             var identity = Require(InstallationIdentity.Transform(new(workspace.Composition, app, binding)));
             PublicationAttemptId? previous = t.PriorAttempt is null
                 ? null : Require(PublicationAttemptId.Transform(new(t.PriorAttempt.Value)));
-            var manifest = t.Files.IsDefault ? null : Require(ArtifactManifest.Transform(new(t.Files)));
+            var manifest = t.Files is null ? null : Require(ArtifactManifest.Transform(new(t.Files.Value)));
             return new DifferentialAttemptManifest.Target(app, identity,
                 Require(DifferentialOperationKind.Transform(new(t.Operation))), t.RequiredCommit,
                 previous, t.PriorCommit, manifest);
@@ -176,9 +176,9 @@ public sealed class FileDifferentialPublicationJournal(string root)
                 b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath, b.Address.Value,
                 b.Destination.Value, b.Pool.Value)).ToImmutableArray(),
             m.Targets.Select(t => new StoredDifferentialTarget(t.Application.Resource.Value, t.Operation.Value,
-                t.RequiredCommit, t.PriorAttempt?.Value, t.PriorCommit, t.Artifact?.Files.Select(f =>
-                    new ArtifactFileObservation(f.RelativePath, f.Sha256, f.Length)).ToImmutableArray() ??
-                    default)).ToImmutableArray());
+                t.RequiredCommit, t.PriorAttempt?.Value, t.PriorCommit, t.Artifact is null ? null :
+                    t.Artifact.Files.Select(f => new ArtifactFileObservation(f.RelativePath, f.Sha256, f.Length))
+                        .ToImmutableArray())).ToImmutableArray());
         return new StoredAttempt(2, state.Id.Value, state.OpenedAt, stored,
             state.Events.Select(e => new FilePublicationJournal.StoredEvent(e.Kind.Value,
                 e.Resource.Match<string?>(Some: r => r.Value, None: () => null),
@@ -192,5 +192,5 @@ public sealed class FileDifferentialPublicationJournal(string root)
         ImmutableArray<FilePublicationJournal.StoredPublicationBinding> Bindings,
         ImmutableArray<StoredDifferentialTarget> Targets);
     internal sealed record StoredDifferentialTarget(string Resource, string Operation, string RequiredCommit,
-        Guid? PriorAttempt, string? PriorCommit, ImmutableArray<ArtifactFileObservation> Files);
+        Guid? PriorAttempt, string? PriorCommit, ImmutableArray<ArtifactFileObservation>? Files);
 }
