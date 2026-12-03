@@ -39,7 +39,9 @@ public sealed record DifferentialAttemptAdmission : DiscreteSpace<DifferentialAt
                 .Any(w => w.Id == workspace.Id || w.Directory == workspace.Directory))
             return Error.New("An accepted preparation workspace cannot be reused in a new publication attempt.");
 
-        var priorInitial = input.InitialHistory.Where(x => x.Succeeded).ToArray();
+        // Manual files-only outcomes can never establish IIS-installed
+        // provenance. Still include them when checking target collisions.
+        var priorInitial = input.InitialHistory.Where(x => x.Succeeded || x.FilesPublished).ToArray();
         foreach (var target in manifest.Targets)
         {
             var matching = new List<(PublicationAttempt Attempt, InstallationIdentity Identity,
@@ -61,6 +63,9 @@ public sealed record DifferentialAttemptAdmission : DiscreteSpace<DifferentialAt
                 }
             }
 
+            if (matching.Any(m => m.Attempt.FilesPublished))
+                return Error.New("An overlapping files-only publication has no certified IIS installation provenance.");
+
             if (target.Operation == DifferentialOperationKind.Conserve)
             {
                 if (matching.Count == 0 || matching.Any(m => m.Identity != target.Identity ||
@@ -73,6 +78,28 @@ public sealed record DifferentialAttemptAdmission : DiscreteSpace<DifferentialAt
                     return Error.New("New installation overlaps an existing successful installation.");
             }
             else return Error.New("Differential attempt includes an unsupported operation.");
+        }
+
+        // Root and participant tag objects must retain their historical
+        // repository/tag meaning across every recorded publication. Git SHA
+        // ordering does not authorize adoption or forward upgrades.
+        var revisions = new Dictionary<(string Repository, string Tag), (string Object, string Commit)>();
+        foreach (var version in input.InitialHistory.Select(x =>
+            x.CurrentState.Manifest.Preparation.Workspace.Composition).Append(manifest.Objective))
+        {
+            var tags = version.Participants.Select(p =>
+                (Repository: p.Source.Repository.Value, Tag: p.Tag.Value,
+                    Object: p.TagObject.Value, Commit: p.Source.Commit.Value))
+                .Append((version.Version.Repository.Value, version.Version.Tag.Value,
+                    version.Version.TagObject.Value, version.Version.TargetObject.Value));
+            foreach (var entry in tags)
+            {
+                var key = (entry.Repository, entry.Tag);
+                var value = (entry.Object, entry.Commit);
+                if (revisions.TryGetValue(key, out var previous) && previous != value)
+                    return Error.New("Recorded participant or Composition tag resolves to incompatible Git objects.");
+                revisions[key] = value;
+            }
         }
 
         // A completed differential installation is not automatically an
