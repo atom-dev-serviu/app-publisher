@@ -70,7 +70,8 @@ public static class CommandLine
                 return Fail("Invalid differential attempt identity.");
             try
             {
-                var id = FileProfileRegistry.Require(PublicationAttemptId.Transform(new(parsedId)));
+                var id = PublicationAttemptId.Transform(new(parsedId)).Match(
+                    Succ: value => value, Fail: _ => throw new InvalidOperationException("Invalid attempt identity."));
                 var found = new FileDifferentialPublicationJournal(JournalDirectory()).CreateAlgebra().Find(id).Run();
                 return found.Match(
                     Some: record =>
