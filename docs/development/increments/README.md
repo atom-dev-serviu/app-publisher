@@ -1,0 +1,36 @@
+# Checkpoint — Cut 01 implementation
+
+This is an implementation checkpoint, not a revision of the historical approved scope or a certificate of publication.
+
+## Increment evidence
+
+| Increment | Implemented behavior | Verified run (Windows and Linux) |
+|---|---|---|
+| 00 | Public build/test/publish | [47031652807](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47031652807) |
+| [01](01-profile-registration.md) | Profile register/read/list | [47033441348](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47033441348) |
+| [01B](01b-environment-bindings.md) | Per-environment binding | [47033958903](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47033958903) |
+| [02A](02a-tag-resolution.md) | Tag resolution | [47033843434](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47033843434) |
+| [02B / 03B](02b-verified-source-inspection.md) | Isolated verified tagged checkout, participant tags, recursive pins | [47034609854](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47034609854) |
+| [03A](03a-static-composition-discovery.md) | Static AppHost inspection and topology | [47034362326](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47034362326) |
+| [04A](04a-read-only-installation-candidate.md) | Candidate plan, semantic validation and AppCmd adapter | [47034909834](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47034909834); actual IIS observation unverified |
+| [05A](05a-artifact-preparation.md) | All artifacts or failed preparation, SHA-256 evidence | [47035205226](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035205226) |
+| 05A integration | Real Git + .NET projects, success and failing second build | [47035429091](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035429091) |
+| [05B](05b-stage-revalidation.md) | Candidate/preparation consistency and re-observation | [47035613051](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035613051) (check run for final result) |
+| 06 | Actual initial installation and startup | Pending |
+| 07 | Durable journal, cancellation, bounded recovery and installed-state evidence | Pending |
+| 08 | Actual Landing local laboratory | Pending |
+
+The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.
+
+## Observed development issues and corrective actions
+
+- Windows Git fixtures contained read-only object files: cleanup was adapted and reverified in run 47033843434.
+- LanguageExt v5 sequence construction/collection overloads were adapted to the installed contracts; subsequent static discovery passed.
+- The real two-application fixture deliberately fails the second application's compilation. The first artifact exists but the second is not published, and Work rejects the complete preparation. The successful scenario produces both real .NET Hosting artifacts, checks their Staging web.config and cleans the owned fixture workspace. No IIS destination exists in this fixture.
+- The .NET build and tests were executed through GitHub Actions, not through an assumed local SDK.
+
+## Decisions still provisional
+
+The stable tag syntax and precedence, explicit versioned participant-tag map, same-owner source restriction, non-overwriting profile storage, PAT via stdin, dedicated empty IIS destinations and external application configuration are realizations or conservative candidate restrictions, not new globally ratified scope requirements. Historical tag immutability across runs, real IIS evidence, SQL evidence, runtime/permission checks, protected diagnostics, cancellation and recovery remain work.
+
+The next implementation boundary is a fail-closed installation execution with durable records written before risky effects and explicit intervention after startup/migration uncertainty. Do not expose a real install command before the boundary is realized and verified. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.

@@ -1,7 +1,7 @@
 # Corte 01 — Primera instalación de Landing Composition
 
 Fecha: 2026-11-26.
-Estado: alcance acordado para modelado; implementación no iniciada.
+Estado: alcance histórico acordado. Para el estado de implementación y evidencia, consultar el [checkpoint de incrementos](../development/increments/README.md).
 Antecedentes: [Levantamiento de Alcance](../behavior-matrix-review.md), [Decisión 001 — VSlices/C#](../decisions/001-powershell-to-vslices-csharp.md).
 
 ## Propósito y secuencia
