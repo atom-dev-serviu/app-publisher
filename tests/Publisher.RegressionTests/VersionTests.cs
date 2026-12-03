@@ -78,7 +78,14 @@ public sealed class VersionTests
             Assert.NotEqual(second.ObjectId, second.PeeledObjectId);
             Assert.Equal(first.ObjectId, Success(ResolvedPublicationTag.Transform(new(Repository, Tag("v0.2"), tags))).TargetObject.Value);
         }
-        finally { folder.Delete(recursive: true); }
+        finally
+        {
+            // Git stores read-only object files on Windows. This is exclusively
+            // our test-created directory, not an installation or user checkout.
+            foreach (var file in folder.EnumerateFiles("*", SearchOption.AllDirectories))
+                file.Attributes &= ~FileAttributes.ReadOnly;
+            folder.Delete(recursive: true);
+        }
     }
 
     private static void Git(string dir, params string[] args)
