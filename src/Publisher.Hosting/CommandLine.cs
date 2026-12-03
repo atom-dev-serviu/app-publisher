@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -412,6 +412,44 @@ public static class CommandLine
                     }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
             }
             catch (Exception) { return Fail("Preparation failed. Check the source, SDK and NuGet configuration."); }
+        }
+        if (args.Length is 4 or 5 && args[0] == "plan-diff")
+        {
+            if (args.Length == 5 && args[4] != "--github-token-stdin")
+                return Fail("Differential planning accepts only --github-token-stdin. No --apply or IIS absolution.");
+            string? token = args.Length == 5 ? ReadSecret(input) : null;
+            if (args.Length == 5 && !ValidSecret(token))
+                return Fail("A nonempty GitHub token is required on stdin.");
+            try
+            {
+                var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                var profiles = new FileProfileRegistry(root).CreateAlgebra();
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
+                var journal = new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra();
+                var runtime = new DifferentialPlanningAlgebra(inspect, bindings, journal,
+                    new IisEnvironmentInspector().Observe, new InstalledApplicationInspector().Observe);
+                var request = from p in ProfileName.Transform(new(args[1]))
+                              from tag in PublicationTag.Transform(new(args[2]))
+                              from env in DeploymentEnvironment.Transform(new(args[3]))
+                              select new PlanDifferentialPublication.Request(p, tag, env);
+                return request.Match(Succ: req => PlanDifferentialPublication.Get(req).Run(runtime).Match(
+                    Succ: response =>
+                    {
+                        var plan = response.Plan;
+                        output.WriteLine($"Differential candidate: {plan.Bindings.Profile.Value} {plan.Objective.Version.Tag.Value} {plan.Bindings.Environment.Value}");
+                        foreach (var decision in plan.Decisions)
+                            output.WriteLine($"{decision.Application.Resource.Value}\t{decision.Operation.Value}\t{decision.Explanation}");
+                        output.WriteLine("Read-only observation. No preparation, publishing, restart, configuration or SQL change was performed.");
+                        if (plan.HasBlocks)
+                            return Fail("Differential candidate is blocked. No publication is authorized.");
+                        return 0;
+                    }, Fail: _ => Fail("Differential planning could not verify the source, journal, installed files or live health.")),
+                    Fail: e => Fail(e.ToString()));
+            }
+            catch (Exception) { return Fail("Differential observation failed. Verify profile, Git source, protected journal, IIS and local permissions."); }
         }
         if (args.Length >= 4 && args[0] == "plan")
         {
