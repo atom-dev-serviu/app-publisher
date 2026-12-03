@@ -5,7 +5,7 @@ using Publisher.Spaces.Evidence;
 
 namespace Publisher.RegressionTests;
 
-public sealed class DifferentialPlanningTests
+public sealed partial class DifferentialPlanningTests
 {
     private const string IdentityPin = "9bcf4920569808c755bc2ddf142e82914676bea1";
     private const string AccountsPin = "8d3842f287e0c5cbf64f873097f38ca1f7625636";
@@ -90,7 +90,8 @@ public sealed class DifferentialPlanningTests
         _ => throw new InvalidOperationException("Unexpected fixture resource.")
     };
 
-    private static DeploymentBindingSet Bindings(VersionedComposition composition, string profileName)
+    private static DeploymentBindingSet Bindings(VersionedComposition composition, string profileName,
+        string? installationRoot = null)
     {
         var profile = Require(ProfileName.Transform(new(profileName)));
         var bindings = composition.Topology.Applications.Select(a =>
@@ -98,7 +99,8 @@ public sealed class DifferentialPlanningTests
                 a.Resource,
                 Require(IisApplicationReference.Transform(new(Site(a.Resource.Value), "/"))),
                 Require(ApplicationBaseAddress.Transform(new("http://127.0.0.1:" + Port(a.Resource.Value) + "/"))),
-                Require(WindowsInstallDirectory.Transform(new(Destination(a.Resource.Value)))),
+                Require(WindowsInstallDirectory.Transform(new(installationRoot is null
+                    ? Destination(a.Resource.Value) : Path.Combine(installationRoot, a.Resource.Value)))),
                 Require(IisApplicationPoolReference.Transform(new(Pool(a.Resource.Value))))))))
             .ToImmutableArray();
         return Require(DeploymentBindingSet.Transform(new(profile, DeploymentEnvironment.Staging,
@@ -132,7 +134,7 @@ public sealed class DifferentialPlanningTests
     ];
 
     private static PublicationAttempt SuccessfulLanding(VersionedComposition landing,
-        DeploymentBindingSet bindings)
+        DeploymentBindingSet bindings, ImmutableArray<ArtifactFileObservation>? installedFiles = null)
     {
         var workspacePath = Path.Combine(Path.GetTempPath(),
             "publisher-cut02-" + Guid.NewGuid().ToString("N"));
@@ -153,7 +155,7 @@ public sealed class DifferentialPlanningTests
                 DeploymentEnvironment.Staging,
                 new ArtifactObservation(app.Resource.Value,
                     Path.Combine(workspacePath, "artifacts", app.Resource.Value),
-                    DeploymentEnvironment.Staging.Value, Files())))))
+                    DeploymentEnvironment.Staging.Value, installedFiles ?? Files())))))
             .ToImmutableArray();
         var preparation = Require(PreparedComposition.Transform(new(workspace,
             DeploymentEnvironment.Staging, artifacts)));
