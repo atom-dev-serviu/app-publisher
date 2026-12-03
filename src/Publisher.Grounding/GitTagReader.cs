@@ -5,22 +5,22 @@ using Publisher.Spaces.Evidence;
 
 namespace Publisher.Grounding;
 
-public sealed class GitTagReader(string? token = null)
+public sealed class GitTagReader(string? token = null, bool useGitCredentialManager = false)
 {
     public IO<ImmutableArray<RemoteTagObservation>> Read(RepositoryReference repository) =>
-        IO.lift(() => ReadRemote($"https://github.com/{repository.Value}.git", token));
+        IO.lift(() => ReadRemote($"https://github.com/{repository.Value}.git", token, useGitCredentialManager));
 
     // Public, credential-free fixture integration; not exposed by the CLI.
     public static ImmutableArray<RemoteTagObservation> ReadLocalRepository(string directory) =>
-        ReadRemote(Path.GetFullPath(directory), null);
+        ReadRemote(Path.GetFullPath(directory), null, false);
 
-    private static ImmutableArray<RemoteTagObservation> ReadRemote(string remote, string? token)
+    private static ImmutableArray<RemoteTagObservation> ReadRemote(string remote, string? token, bool useGitCredentialManager)
     {
         var workspace = OwnedWorkspace.Create("app-publisher-git-");
         try
         {
             return Parse(GitCommand.Run(workspace.FullName, token, !remote.StartsWith("https://", StringComparison.Ordinal),
-                "ls-remote", "--tags", "--", remote));
+                useGitCredentialManager, "ls-remote", "--tags", "--", remote));
         }
         finally { OwnedWorkspace.Delete(workspace); }
     }
