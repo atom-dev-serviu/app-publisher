@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -43,12 +43,28 @@ public static class CommandLine
         const string IisWarning = "WARNING: IIS status explicitly absolved. IIS availability, target binding, pools, module and startup are not certified; configure IIS manually. Physical destinations and .NET requirements remain mandatory.";
         int CheckFailure(string message, bool absolve) => Fail(message + (absolve ? "" : Environment.NewLine + IisHint));
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}\t{string.Join(",", p.Environments.Select(e => e.Value))}"); return 0; }
+        string JournalDirectory() => profileDirectory is null
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "journal")
+            : Path.Combine(profileDirectory, "journal");
+        if (args is ["publication", "list"])
+        {
+            return ListPublicationAttempts.Get(new()).Run(new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra()).Match(
+                Succ: r =>
+                {
+                    if (r.Attempts.IsEmpty) output.WriteLine("No recorded publication attempts.");
+                    foreach (var attempt in r.Attempts)
+                    {
+                        var s = attempt.CurrentState;
+                        var complete = attempt.Succeeded || attempt.FilesPublished || attempt.RecoveryVerified;
+                        output.WriteLine($"{s.Id.Value:D}\t{s.OpenedAt:O}\t{s.Manifest.Bindings.Profile.Value}\t{s.Manifest.Bindings.Environment.Value}\t{s.Manifest.Preparation.Workspace.Composition.Version.Tag.Value}\t{attempt.LastRecordedPhase}\t{(complete ? "Recorded terminal outcome" : "Unresolved: do not start another attempt")}");
+                    }
+                    return 0;
+                }, Fail: _ => Fail("Publication history is unavailable or invalid; do not infer an empty journal."));
+        }
         if (args is ["publication", "status", var rawId])
         {
             if (!Guid.TryParse(rawId, out var parsed)) return Fail("Invalid publication attempt identity.");
-            var journalRoot = profileDirectory is null
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "journal")
-                : Path.Combine(profileDirectory, "journal");
+            var journalRoot = JournalDirectory();
             return PublicationAttemptId.Transform(new(parsed)).Match(Succ: id =>
                 GetPublicationAttempt.Get(new(id)).Run(new FilePublicationJournal(journalRoot).CreateAlgebra()).Match(
                     Succ: r =>
@@ -57,6 +73,12 @@ public static class CommandLine
                         var state = attempt.CurrentState;
                         output.WriteLine($"Attempt: {state.Id.Value:D}; phase: {attempt.LastRecordedPhase}");
                         output.WriteLine($"Profile: {state.Manifest.Bindings.Profile.Value}; environment: {state.Manifest.Bindings.Environment.Value}");
+                        var version = state.Manifest.Preparation.Workspace.Composition.Version;
+                        output.WriteLine($"Source: {version.Repository.Value} {version.Tag.Value}; commit: {version.TargetObject.Value}");
+                        output.WriteLine("Workspace (recorded): " + state.Manifest.Preparation.Workspace.Directory.Value);
+                        output.WriteLine(state.Manifest.IisStatusAbsolved ? "Mode: manual files; IIS not verified" : "Mode: coordinated IIS");
+                        foreach (var target in state.Manifest.Bindings.Bindings)
+                            output.WriteLine($"Target: {target.Resource.Value}\t{target.Destination.Value}\t{target.Application.SiteName}{target.Application.VirtualPath}\t{target.Pool.Value}");
                         foreach (var e in state.Events)
                             output.WriteLine($"{e.ObservedAt:O}\t{e.Kind.Value}\t{e.Resource.Match(Some: resource => resource.Value, None: () => "-")}");
                         if (attempt.OwnerConfigurationMayHaveChanged)
@@ -66,7 +88,14 @@ public static class CommandLine
                         if (attempt.FilesPublished)
                             output.WriteLine("Files published; IIS status absolved. Manual configuration/startup/health pending. Not a completed IIS installation.");
                         else if (!attempt.Succeeded && !attempt.RecoveryVerified)
-                            output.WriteLine("No completed installation or verified recovery is recorded. Inspect and reconcile before further effects.");
+                        {
+                            output.WriteLine("No completed installation or verified recovery is recorded. Another publication is blocked by this history.");
+                            if (attempt.StartupMayHaveOccurred)
+                                output.WriteLine("Startup or migration effects cannot be ruled out. Do not automatically remove files or change the database.");
+                            if (attempt.OwnerConfigurationMayHaveChanged)
+                                output.WriteLine("Preserve owner-managed configuration. Do not read or copy it into diagnostic artifacts.");
+                            output.WriteLine("Inspect the recorded targets and workspace under exclusive operator control. This status is historical; it does not verify current IIS state, process liveness or authorize recovery.");
+                        }
                         return 0;
                     }, Fail: _ => Fail("Publication journal missing or invalid; do not infer a clean installation.")),
                 Fail: e => Fail(e.ToString()));

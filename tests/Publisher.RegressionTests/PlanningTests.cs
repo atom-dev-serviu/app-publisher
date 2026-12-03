@@ -364,6 +364,40 @@ public sealed class PlanningTests
     }
 
     [Fact]
+    public void Journal_listing_discovers_unresolved_attempt_without_mutation_or_source_access()
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-journal-list-");
+        try
+        {
+            var journalRoot = Path.Combine(root.FullName, "journal");
+            var store = new FilePublicationJournal(journalRoot);
+            var listing = ListPublicationAttempts.Get(new());
+            Assert.Empty(Success(listing.Run(store.CreateListingAlgebra())).Attempts);
+            Assert.False(Directory.Exists(journalRoot));
+            var attempt = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(store.CreateAlgebra())).Attempt;
+            var list = Success(listing.Run(new FilePublicationJournal(journalRoot).CreateListingAlgebra())).Attempts;
+            Assert.Equal(attempt, Assert.Single(list));
+            Assert.False(list[0].Succeeded);
+            var files = Directory.EnumerateFiles(journalRoot, "attempt-*.json").ToArray();
+            var original = File.ReadAllBytes(Assert.Single(files));
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            Assert.Equal(0, Publisher.Hosting.CommandLine.Run(["publication", "list"], output, error, root.FullName));
+            Assert.Contains(attempt.CurrentState.Id.Value.ToString("D"), output.ToString());
+            Assert.Contains("Unresolved", output.ToString());
+            Assert.Equal(0, Publisher.Hosting.CommandLine.Run(["publication", "status", attempt.CurrentState.Id.Value.ToString("D")],
+                output, error, root.FullName));
+            Assert.Contains("Another publication is blocked", output.ToString());
+            Assert.Contains(attempt.CurrentState.Manifest.Preparation.Workspace.Directory.Value, output.ToString());
+            Assert.Equal(original, File.ReadAllBytes(files[0]));
+            File.WriteAllText(files[0], "{}");
+            Assert.True(listing.Run(store.CreateListingAlgebra()).IsFail);
+            Assert.Equal(2, Publisher.Hosting.CommandLine.Run(["publication", "list"], output, error, root.FullName));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public void Journal_admission_allows_new_attempt_only_after_verified_prestartup_recovery()
     {
         var directory = Directory.CreateTempSubdirectory("publisher-admission-");

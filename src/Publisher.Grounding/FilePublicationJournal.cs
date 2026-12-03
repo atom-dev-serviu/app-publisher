@@ -5,6 +5,7 @@ using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Spaces.Evidence;
 using Publisher.Work.Publications;
+using Publisher.Work.Publications.Features;
 using static Publisher.Grounding.FileProfileRegistry;
 
 namespace Publisher.Grounding;
@@ -17,6 +18,17 @@ public sealed class FilePublicationJournal(string root)
     private readonly string directory = Path.GetFullPath(root);
     public PublicationJournalAlgebra CreateAlgebra() => new(
         () => IO.lift(Guid.NewGuid), () => IO.lift(() => DateTimeOffset.UtcNow), Create, Find, Advance);
+
+    public ListPublicationAttempts.Algebra CreateListingAlgebra() => new ListingAlgebra(this);
+
+    private sealed class ListingAlgebra(FilePublicationJournal journal) : ListPublicationAttempts.Algebra
+    {
+        public IO<ImmutableArray<PublicationAttempt>> List() => IO.lift(() =>
+        {
+            journal.CheckRoot(false);
+            return Directory.Exists(journal.directory) ? journal.ReadHistory() : ImmutableArray<PublicationAttempt>.Empty;
+        });
+    }
 
     private string PathFor(PublicationAttemptId id) => Path.Combine(directory, "attempt-" + id.Value.ToString("N") + ".json");
 

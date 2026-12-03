@@ -26,7 +26,7 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [07A](07a-publication-journal.md) | Persistent attempt manifest, append-only semantic transitions and first-cut admission | [Verified Windows/Linux, real IIS and SQL](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062587603) |
 | [06A](06a-installation-execution.md) | Journaled execution, exact copy/verification, bounded pre-start recovery, isolated loopback startup and real HTTP checks | [Verified real disposable IIS installation, recovery and health](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47068179023); production Hosting not connected |
 | [06B](06b-owner-configuration-handoff.md) | Coordinated local IIS CLI with explicit owner-managed appsettings handoff | CI pending |
-| 07 | Journal integrated in execution Feature; cooperative cancellation and pre-start recovery realized; actual configuration and crash reconciliation remain | In progress |
+| [07B](07b-interrupted-attempt-diagnostics.md) | Read-only listing and diagnosis of unresolved attempts; no automatic crash recovery | CI pending |
 | 08 | Actual Landing local laboratory | Pending |
 
 The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.
@@ -42,4 +42,4 @@ The reports in each increment were recorded at the time of implementation; this 
 
 The stable tag syntax and precedence, explicit versioned participant-tag map, same-owner source restriction, non-overwriting profile storage, PAT via stdin, dedicated empty IIS destinations and external application configuration are realizations or conservative candidate restrictions, not new globally ratified scope requirements. Historical tag consistency is now checked within the local journal on admission; real IIS diagnostics and their execution-time integration, protected profile administration, application configuration, cancellation and recovery remain work.
 
-The next implementation boundary is a fail-closed installation execution with durable records written before risky effects and explicit intervention after startup/migration uncertainty. Do not expose a real install command before the boundary is realized and verified. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.
+Current execution boundary: manual file publication verified; coordinated local loopback CLI and owner configuration handoff implemented, with new CI verification pending. General IIS layouts, exact current-runtime observations and actual Landing validation are not inferred from the synthetic fixture. Actual Landing requires a verified target tag and participant manifest, laboratory bindings and external configuration from its responsible owner.
