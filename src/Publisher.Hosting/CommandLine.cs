@@ -601,7 +601,7 @@ public static class CommandLine
     {
         var ordinary = new List<string>();
         var sources = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         flags = [];
         feeds = [];
         for (int i = 0; i < arguments.Length; i++)
