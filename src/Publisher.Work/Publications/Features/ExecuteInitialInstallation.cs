@@ -68,30 +68,37 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
                 var artifact = stage.Preparation.Applications.Single(a => a.Application == app.Application);
                 var resource = LanguageExt.Prelude.Some(app.Application.Resource);
                 Record(PublicationEventKind.CopyStarted, resource);
+                // If IIS status is unverified we cannot rule out an external
+                // worker seeing the copied files. Never infer safe rollback.
+                if (stage.Plan.IisStatusAbsolved) startupMayHaveOccurred = true;
                 alg.Copy(app, artifact).Run();
                 Record(PublicationEventKind.CopyVerified, resource);
             }
-            foreach (var app in stage.Plan.Applications)
+            if (!stage.Plan.IisStatusAbsolved)
             {
-                CheckCancellation();
-                var resource = LanguageExt.Prelude.Some(app.Application.Resource);
-                Record(PublicationEventKind.StartRequested, resource);
-                startupMayHaveOccurred = true;
-                alg.Start(app).Run();
-                alg.VerifyHealth(app).Run();
-                Record(PublicationEventKind.HealthVerified, resource);
-            }
-            // Recheck the entire set after the last dependency starts.
-            foreach (var app in stage.Plan.Applications)
-            {
-                CheckCancellation();
-                alg.VerifyHealth(app).Run();
+                foreach (var app in stage.Plan.Applications)
+                {
+                    CheckCancellation();
+                    var resource = LanguageExt.Prelude.Some(app.Application.Resource);
+                    Record(PublicationEventKind.StartRequested, resource);
+                    startupMayHaveOccurred = true;
+                    alg.Start(app).Run();
+                    alg.VerifyHealth(app).Run();
+                    Record(PublicationEventKind.HealthVerified, resource);
+                }
+                // Recheck the entire set after the last dependency starts.
+                foreach (var app in stage.Plan.Applications)
+                {
+                    CheckCancellation();
+                    alg.VerifyHealth(app).Run();
+                }
             }
             CheckCancellation();
             Record(PublicationEventKind.WorkspaceCleanupStarted, Option<ApplicationResourceReference>.None);
             alg.CleanupWorkspace(stage.Preparation.Workspace).Run();
             Record(PublicationEventKind.WorkspaceCleanupVerified, Option<ApplicationResourceReference>.None);
-            Record(PublicationEventKind.Succeeded, Option<ApplicationResourceReference>.None);
+            Record(stage.Plan.IisStatusAbsolved ? PublicationEventKind.FilesPublished : PublicationEventKind.Succeeded,
+                Option<ApplicationResourceReference>.None);
             return NewResponse(attempt);
         }
         catch (JournalFailure)
@@ -108,7 +115,7 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
                 if (startupMayHaveOccurred)
                 {
                     Record(PublicationEventKind.InterventionRequired, Option<ApplicationResourceReference>.None);
-                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after startup intent (last phase: {lastPhase}); explicit intervention required. No automatic recovery.");
+                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after possible startup or unverified IIS copy intent (last phase: {lastPhase}); explicit intervention required. No automatic recovery.");
                 }
                 Record(cancelled ? PublicationEventKind.CancelledBeforeStartup : PublicationEventKind.FailedBeforeStartup,
                     Option<ApplicationResourceReference>.None);

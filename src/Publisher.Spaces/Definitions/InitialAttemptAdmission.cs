@@ -20,7 +20,7 @@ public sealed record InitialAttemptAdmission : DiscreteSpace<InitialAttemptAdmis
         if (input.PriorAttempts.Select(a => a.CurrentState.Id).Distinct().Count() != input.PriorAttempts.Length ||
             input.PriorAttempts.Any(a => a.CurrentState.Id == candidate.Id))
             return Error.New("Publication attempt identity conflicts with the journal.");
-        if (input.PriorAttempts.Any(a => !a.Succeeded && !a.RecoveryVerified))
+        if (input.PriorAttempts.Any(a => !a.Succeeded && !a.FilesPublished && !a.RecoveryVerified))
             return Error.New("An incomplete or unresolved publication attempt exists. Reconcile it before opening another.");
 
         var workspace = candidate.Manifest.Preparation.Workspace;
@@ -30,7 +30,7 @@ public sealed record InitialAttemptAdmission : DiscreteSpace<InitialAttemptAdmis
             return Error.New("A new publication requires a fresh preparation workspace; prior attempts cannot be replayed.");
 
         var bindings = candidate.Manifest.Bindings;
-        foreach (var installed in input.PriorAttempts.Where(a => a.Succeeded).Select(a => a.CurrentState.Manifest.Bindings))
+        foreach (var installed in input.PriorAttempts.Where(a => a.Succeeded || a.FilesPublished).Select(a => a.CurrentState.Manifest.Bindings))
         {
             if (bindings.Profile == installed.Profile && bindings.Environment == installed.Environment)
                 return Error.New("An installation is already recorded for this profile and environment; updates are outside the first cut.");

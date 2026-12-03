@@ -54,3 +54,5 @@ Definir formato y ubicación del perfil, entrada segura del PAT, gestión de exp
 ## Explicit operational amendment — 2026-12-03
 
 The environment owner, not Publisher, establishes SQL Server availability and initial database readiness. Publisher must not connect to SQL, request connection strings or block publication on a SQL inspection. This changes who verifies the initial boundary, not the real need for the appropriate database when applications start. No SQL migration rollback is introduced. Staging/Production appsettings are supplied and validated by the owner; Publisher generates null-only templates as agreed separately.
+
+IIS status is strict by default; the operator may explicitly absolve it via `--absolve-iis-status`, with a warning, to materialize files into authorized physical destinations and configure IIS manually afterward. This does not waive destination integrity, source/version, SDK/runtime or permissions. It is a file-only outcome, not proof of the original LC07 health criterion.

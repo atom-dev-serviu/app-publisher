@@ -1,6 +1,6 @@
 # App Publisher
 
-Public application publication tool, developed in C# using VSlices. The first use case is the coordinated initial installation of a Composition on prepared Windows/IIS infrastructure. This checkpoint implements reproducible build, profile registration, version/source inspection, read-only installation planning and complete artifact preparation. **No application deployment, IIS start/stop or SQL modification command is exposed.** Optional local laboratory bootstrap can create new empty IIS resources.
+Public application publication tool, developed in C# using VSlices. The first use case is the coordinated initial installation of a Composition on prepared Windows/IIS infrastructure. This checkpoint implements reproducible build, profile registration, version/source inspection, read-only installation planning and complete artifact preparation. **Explicit manual file publication is available; no automatic IIS start/stop or SQL operation is exposed.** Optional local laboratory bootstrap can create new empty IIS resources.
 
 ## Build and execute
 
@@ -29,12 +29,13 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `version resolve PROFILE TAG` | Resolves the selected latest eligible Composition tag. |
 | `composition inspect DIRECTORY` | Inspects supported AppHost declarations from a local directory; no revision verification. |
 | `composition inspect-tag PROFILE TAG` | Verifies the tagged source, participant tags, recursive gitlinks and topology. |
-| `host check PROFILE TAG ENV [--github-token-stdin]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
+| `host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
 | `configuration generate PROFILE TAG ENV [--github-token-stdin]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
-| `plan PROFILE TAG ENV` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
+| `plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `prepare PROFILE TAG ENV` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
-| `stage PROFILE TAG ENV` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
+| `stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
+| `publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin]` | First file publication to authorized empty directories with null-only appsettings; no IIS operations or health certification. |
 | `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
 ENV is explicitly `Staging` or `Production`. `plan` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
@@ -63,7 +64,7 @@ Old flat profile registrations are rejected instead of silently trusting observe
 
 ### Read-only prerequisites and journal
 
-See [host diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). SQL availability, initial database state and credentials belong to the environment owner; Publisher does not connect to SQL or receive connection strings. The [configuration template generator](docs/development/increments/04c-operational-configuration.md) creates null-only appsettings files from a versioned source declaration. The environment owner fills and validates the effective values. Operator-managed configuration handoff before startup remains to be integrated. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. No real install command yet. Work now coordinates journaled installation effects, with a restricted [disposable IIS execution adapter](docs/development/increments/06a-installation-execution.md). This adapter is not exposed by the production CLI and does not configure application secrets or SQL.
+See [host diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). SQL availability, initial database state and credentials belong to the environment owner; Publisher does not connect to SQL or receive connection strings. The [configuration template generator](docs/development/increments/04c-operational-configuration.md) creates null-only appsettings files from a versioned source declaration. The environment owner fills and validates the effective values. Operator-managed configuration handoff before startup remains to be integrated. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. Manual file publication is exposed only with explicit IIS absolution; automatic coordinated IIS installation is not yet exposed. Work now coordinates journaled installation effects, with a restricted [disposable IIS execution adapter](docs/development/increments/06a-installation-execution.md). This adapter is not exposed by the production CLI and does not configure application secrets or SQL.
 
 ### Prepare a local IIS laboratory
 
@@ -95,8 +96,12 @@ Preparation executes trusted target build code; Git configuration isolation is n
 - [Increment checkpoint and verified CI](docs/development/increments/README.md)
 - [Architecture](docs/architecture/README.md)
 
-The CLI is a Hosting realization, not a separate domain or project. Spaces, Work, Grounding and Hosting preserve the template's dependency direction. Desktop UI is a possible future realization. No private Authentication packages, SQL fixtures from private repositories or service deployment workflows are required.
+The CLI is a Hosting realization, not a separate domain or project. Spaces, Work, Grounding and Hosting preserve the template's dependency direction. Desktop UI is a possible future realization. No private Authentication packages or service deployment workflows are required.
 
 ## Remaining first-cut work
 
 General operational installation against prepared IIS (the initial fixture-only execution is implemented), integrated prerequisite evidence (operator-managed appsettings handoff, per-artifact runtime compatibility and final permissions), binding operational execution to the authorized target identity, crash reconciliation and production-safe bounded recovery/cancellation, health verification of the real Landing composition and installed-state evidence. The laboratory is local to the operator; CI results do not establish that it is configured, that migrations are reversible or that Landing is operational.
+
+### Explicit IIS status absolution
+
+See [04D](docs/development/increments/04d-iis-status-absolution.md). Strict host/plan/stage reject missing IIS evidence and suggest `--absolve-iis-status` for IIS-only failures. The flag uses actual physical destination evidence, not fabricated IIS observations, and warns that IIS configuration, startup and health remain manual. `publish` currently requires both the flag and `--apply`; copies only to preauthorized existing empty unlinked paths and generates null-only environment settings from the versioned declaration. Ensure targets are offline and unused before invoking. FilesPublished is not Succeeded. No SQL connection or inspection. Full coordinated publication remains pending.

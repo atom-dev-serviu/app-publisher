@@ -6,7 +6,7 @@ public sealed class CommandLineTests
 {
     [Theory]
     [InlineData("--help", "Usage: app-publisher")]
-    [InlineData("scope", "publication is not implemented")]
+    [InlineData("scope", "Coordinated IIS publication is not implemented")]
     public void Informational_commands_succeed(string command, string expected)
     {
         using var output = new StringWriter();
@@ -29,6 +29,22 @@ public sealed class CommandLineTests
         error.GetStringBuilder().Clear();
         Assert.Equal(0, CommandLine.Run(["--help"], output, error));
         Assert.DoesNotContain("database check", output.ToString());
+    }
+
+    [Fact]
+    public void Manual_publication_requires_explicit_absolution_and_apply_before_accessing_credentials()
+    {
+        foreach (var flags in new[] { new[] { "--apply" }, new[] { "--absolve-iis-status" },
+            new[] { "--absolve-iis-status", "--apply", "--apply" } })
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("synthetic-secret");
+            Assert.Equal(2, CommandLine.Run(new[] { "publish", "demo", "v0.1", "Staging", "--github-token-stdin" }
+                .Concat(flags).ToArray(), output, error, input: input));
+            Assert.Equal("synthetic-secret", input.ReadLine());
+            Assert.Contains("--absolve-iis-status", error.ToString());
+        }
     }
 
     [Fact]

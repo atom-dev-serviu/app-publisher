@@ -26,7 +26,7 @@ public sealed class OpenPublicationAttempt : Feature<OpenPublicationAttempt, Ope
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
-        from manifest in PublicationAttemptManifest.Transform(new(request.Stage.Plan.Bindings, request.Stage.Preparation))
+        from manifest in PublicationAttemptManifest.Transform(new(request.Stage.Plan.Bindings, request.Stage.Preparation, request.Stage.Plan.IisStatusAbsolved))
         from rawId in alg.NewId()
         from id in PublicationAttemptId.Transform(new(rawId))
         from now in alg.Now()

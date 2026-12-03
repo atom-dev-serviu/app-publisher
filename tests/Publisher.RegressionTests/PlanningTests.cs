@@ -140,12 +140,12 @@ public sealed class PlanningTests
         Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, low, artifacts)).Match(Succ: _ => false, Fail: _ => true));
     }
 
-    private static StagedInitialInstallation JournalStage()
+    private static StagedInitialInstallation JournalStage(bool manual = false)
     {
         var c = Composition();
         var bindings = Success(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, Bindings())));
-        var facts = Observe();
-        var plan = Success(InitialInstallationCandidate.Transform(new(c, bindings, facts)));
+        var facts = manual ? Manual() : Observe();
+        var plan = Success(InitialInstallationCandidate.Transform(new(c, bindings, facts, manual)));
         var workspace = Success(PreparationWorkspace.Transform(new(Version(), new SourceWorkspaceObservation(
             Guid.NewGuid(), Path.GetFullPath(Path.Combine(Path.GetTempPath(), "journal-fixture-" + Guid.NewGuid().ToString("N"))), CompositionEvidence()))));
         var hash = new string('a', 64);
@@ -436,6 +436,55 @@ public sealed class PlanningTests
                 if (scenario is "copy" or "cancel" or "recovery" or "journal" or "journal-before-copy")
                     Assert.DoesNotContain(effects, e => e.StartsWith("start:", StringComparison.Ordinal));
             }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Manual_publication_does_not_start_or_certify_health_and_preserves_uncertain_failures(bool failCopy)
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-manual-journal-");
+        try
+        {
+            var journal = new FilePublicationJournal(Path.Combine(root.FullName, "journal")).CreateAlgebra();
+            PublicationAttemptId? id = null;
+            var tracked = new PublicationJournalAlgebra(journal.NewId, journal.Now,
+                a => journal.TryCreate(a).Map(written => { if (written) id = a.CurrentState.Id; return written; }),
+                journal.Find, journal.TryAdvance);
+            var effects = new List<string>();
+            IO<Unit> Effect(string name) => IO.lift(() =>
+            {
+                effects.Add(name);
+                if (name == "copy" && failCopy) throw new IOException("fixture");
+                return LanguageExt.Prelude.unit;
+            });
+            var runtime = new InstallationExecutionAlgebra(tracked, _ => Effect("preflight"), (_, _) => Effect("copy"),
+                _ => Effect("start"), _ => Effect("health"), _ => Effect("recover"), _ => Effect("cleanup"),
+                () => IO.lift(() => false));
+            var stage = JournalStage(manual: true);
+            var result = ExecuteInitialInstallation.Get(new(stage)).Run(runtime);
+            Assert.NotNull(id);
+            var recorded = Success(GetPublicationAttempt.Get(new(id!)).Run(journal)).Attempt;
+            Assert.True(recorded.CurrentState.Manifest.IisStatusAbsolved);
+            Assert.False(recorded.Succeeded);
+            Assert.DoesNotContain("start", effects);
+            Assert.DoesNotContain("health", effects);
+            Assert.DoesNotContain("recover", effects);
+            Assert.True(recorded.StartupMayHaveOccurred);
+            if (failCopy)
+            {
+                Assert.True(result.IsFail);
+                Assert.True(recorded.InterventionRequired);
+            }
+            else
+            {
+                Assert.Equal(recorded, Success(result).Attempt);
+                Assert.True(recorded.FilesPublished);
+                Assert.Equal(new[] { "preflight", "copy", "copy", "cleanup" }, effects);
+            }
+            Assert.True(OpenPublicationAttempt.Get(new(JournalStage(manual: true))).Run(journal).IsFail);
         }
         finally { root.Delete(true); }
     }

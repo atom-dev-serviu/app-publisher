@@ -9,7 +9,7 @@ using Publisher.Spaces.Evidence;
 
 namespace Publisher.Grounding;
 
-public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry)
+public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry, bool generateEnvironmentTemplate = false)
 {
     public IO<Unit> Restore(PreparationWorkspace w, CompositionApplication a, DeploymentEnvironment e) => IO.lift(() =>
     {
@@ -33,6 +33,27 @@ public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry)
         Directory.CreateDirectory(directory);
         Run(w, a, "publish", Project(w, a), "-c", "Release", "--no-build", "--no-restore",
             "-p:EnvironmentName=" + e.Value, "-o", directory);
+        if (generateEnvironmentTemplate)
+        {
+            // Only the owned publish output is changed. Never an installed
+            // configuration or a source file, and never read effective values.
+            var contract = FileProfileRegistry.Require(OperationalConfigurationContract.Transform(new(w.Composition,
+                registry.ReadOperationalConfiguration(w).Run())));
+            RequireConfined(checkout.Workspace.FullName, directory);
+            foreach (var file in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+            {
+                if (!new[] { "appsettings.Staging.json", "appsettings.Production.json" }
+                    .Contains(file.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                if (file is not FileInfo || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Unsupported environment configuration entry in publish output.");
+                File.Delete(file.FullName);
+            }
+            var json = contract.Applications.Single(template => template.Resource == a.Resource).Json;
+            using var templateStream = new FileStream(Path.Combine(directory, $"appsettings.{e.Value}.json"),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            templateStream.Write(System.Text.Encoding.UTF8.GetBytes(json));
+            templateStream.Flush(flushToDisk: true);
+        }
         return ObserveDirectory(checkout.Workspace.FullName, directory, a.Resource.Value);
     });
 

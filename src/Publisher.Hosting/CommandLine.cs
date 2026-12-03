@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -34,7 +34,7 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: inspection, planning and artifact preparation; publication is not implemented.");
+            output.WriteLine("Status: inspection, planning, preparation and explicit manual file publication. Coordinated IIS publication is not implemented in the CLI.");
             return 0;
         }
 
@@ -59,7 +59,9 @@ public static class CommandLine
                         output.WriteLine($"Profile: {state.Manifest.Bindings.Profile.Value}; environment: {state.Manifest.Bindings.Environment.Value}");
                         foreach (var e in state.Events)
                             output.WriteLine($"{e.ObservedAt:O}\t{e.Kind.Value}\t{e.Resource.Match(Some: resource => resource.Value, None: () => "-")}");
-                        if (!attempt.Succeeded && !attempt.RecoveryVerified)
+                        if (attempt.FilesPublished)
+                            output.WriteLine("Files published; IIS status absolved. Manual configuration/startup/health pending. Not a completed IIS installation.");
+                        else if (!attempt.Succeeded && !attempt.RecoveryVerified)
                             output.WriteLine("No completed installation or verified recovery is recorded. Inspect and reconcile before further effects.");
                         return 0;
                     }, Fail: _ => Fail("Publication journal missing or invalid; do not infer a clean installation.")),
@@ -237,9 +239,16 @@ public static class CommandLine
                 catch (Exception) { return Fail("Configuration template generation failed. Check profile, source access, declaration and existing template directory."); }
             }, Fail: e => Fail(e.ToString()));
         }
-        if (args.Length >= 4 && args[0] == "stage")
+        if (args.Length >= 4 && args[0] is "stage" or "publish")
         {
             var flags = args.Skip(4).ToArray();
+            bool publish = args[0] == "publish";
+            if (publish)
+            {
+                if (!flags.Contains("--absolve-iis-status") || flags.Count(f => f == "--apply") != 1)
+                    return Fail("Only manual file publication is available. Explicit --absolve-iis-status and --apply are required; keep destinations offline and configure IIS/appsettings afterward.");
+                flags = flags.Where(f => f != "--apply").ToArray();
+            }
             if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
             bool absolve = flags.Contains("--absolve-iis-status");
             string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
@@ -254,7 +263,7 @@ public static class CommandLine
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var registry = new PreparationWorkspaceRegistry(token);
-                var builder = new DotnetArtifactBuilder(registry);
+                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: publish);
                 var preparation = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
                 var runtime = new StagingAlgebra(planning, preparation, builder.ObserveArtifacts);
                 var request = from p in ProfileName.Transform(new(args[1]))
@@ -266,6 +275,30 @@ public static class CommandLine
                     {
                         output.WriteLine(absolve ? "Plan and complete artifacts matched; authorized physical destinations rechecked, IIS unverified." : "Plan and complete artifacts matched; current IIS target evidence rechecked.");
                         output.WriteLine("Workspace: " + r.Stage.Preparation.Workspace.Directory.Value);
+                        if (publish)
+                        {
+                            var journalRoot = profileDirectory is null
+                                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "journal")
+                                : Path.Combine(profileDirectory, "journal");
+                            using var cancellation = new CancellationTokenSource();
+                            ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+                            Console.CancelKeyPress += cancel;
+                            try
+                            {
+                                var journal = new FilePublicationJournal(journalRoot).CreateAlgebra();
+                                var execution = new ManualFileInstallation(registry, root, journalRoot, cancellation.Token).CreateAlgebra(journal);
+                                return ExecuteInitialInstallation.Get(new(r.Stage)).Run(execution).Match(
+                                    Succ: installed =>
+                                    {
+                                        output.WriteLine($"Files published: {installed.Attempt.CurrentState.Id.Value:D}");
+                                        foreach (var target in r.Stage.Plan.Applications)
+                                            output.WriteLine(target.Application.Resource.Value + "\t" + target.Destination.Value);
+                                        output.WriteLine("IIS unverified. Complete appsettings, configure IIS and start/verify the applications manually. No full installation certified.");
+                                        return 0;
+                                    }, Fail: e => Fail(e.ToString()));
+                            }
+                            finally { Console.CancelKeyPress -= cancel; }
+                        }
                         output.WriteLine("No deployment performed or authorized. External configuration, hosting runtime and permissions remain prerequisites. SQL is the environment owner's responsibility.");
                         return 0;
                     }, Fail: e => CheckFailure(e.ToString(), absolve)), Fail: e => Fail(e.ToString()));

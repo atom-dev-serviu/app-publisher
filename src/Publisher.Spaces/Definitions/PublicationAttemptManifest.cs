@@ -7,15 +7,17 @@ namespace Publisher.Spaces.Definitions;
 public sealed record PublicationAttemptManifest : DiscreteSpace<PublicationAttemptManifest>,
     Transformable<PublicationAttemptManifest.Input, PublicationAttemptManifest>
 {
-    public readonly record struct Input(DeploymentBindingSet Bindings, PreparedComposition Preparation);
+    public readonly record struct Input(DeploymentBindingSet Bindings, PreparedComposition Preparation, bool IisStatusAbsolved = false);
     private PublicationAttemptManifest(Input input)
     {
         Bindings = input.Bindings;
         Preparation = input.Preparation;
+        IisStatusAbsolved = input.IisStatusAbsolved;
     }
 
     public DeploymentBindingSet Bindings { get; }
     public PreparedComposition Preparation { get; }
+    public bool IisStatusAbsolved { get; }
 
     public static Fin<PublicationAttemptManifest> Transform(Input input) =>
         input.Bindings is null || input.Preparation is null ||

@@ -36,7 +36,9 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
     public string LastRecordedPhase => CurrentState.Events.LastOrDefault()?.Kind.Value ?? "Opened";
     // A durable intent before startup marks the uncertainty boundary, even
     // if a process crashes before observing any SQL effect.
-    public bool StartupMayHaveOccurred => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.StartRequested);
+    public bool StartupMayHaveOccurred => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.StartRequested ||
+        (CurrentState.Manifest.IisStatusAbsolved && e.Kind == PublicationEventKind.CopyStarted));
+    public bool FilesPublished => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.FilesPublished;
     public bool Succeeded => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.Succeeded;
     public bool RecoveryVerified => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.RecoveryVerified;
     public bool InterventionRequired => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.InterventionRequired;
@@ -86,7 +88,8 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
             }
             if (kind == PublicationEventKind.FailedBeforeStartup || kind == PublicationEventKind.CancelledBeforeStartup)
             {
-                if (startupRequested) return Error.New("Startup may have occurred; explicit intervention is required, not automatic recovery.");
+                if (startupRequested || (manifest.IisStatusAbsolved && (copyPending || copied > 0)))
+                    return Error.New("Startup may have occurred; explicit intervention is required, not automatic recovery.");
                 failedBefore = true;
                 continue;
             }
@@ -94,15 +97,16 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
                 copyPending = true;
             else if (kind == PublicationEventKind.CopyVerified && copyPending && ResourceIs(copied))
             { copyPending = false; copied++; }
-            else if (kind == PublicationEventKind.StartRequested && copied == order.Length && !startPending && ResourceIs(healthy))
+            else if (kind == PublicationEventKind.StartRequested && !manifest.IisStatusAbsolved && copied == order.Length && !startPending && ResourceIs(healthy))
             { startupRequested = true; startPending = true; }
             else if (kind == PublicationEventKind.HealthVerified && startPending && ResourceIs(healthy))
             { startPending = false; healthy++; }
-            else if (kind == PublicationEventKind.WorkspaceCleanupStarted && healthy == order.Length && !startPending && !cleanupStarted)
+            else if (kind == PublicationEventKind.WorkspaceCleanupStarted &&
+                (manifest.IisStatusAbsolved ? copied == order.Length && !copyPending : healthy == order.Length && !startPending) && !cleanupStarted)
                 cleanupStarted = true;
             else if (kind == PublicationEventKind.WorkspaceCleanupVerified && cleanupStarted && !cleanupVerified)
                 cleanupVerified = true;
-            else if (kind == PublicationEventKind.Succeeded && cleanupVerified)
+            else if (cleanupVerified && (manifest.IisStatusAbsolved ? kind == PublicationEventKind.FilesPublished : kind == PublicationEventKind.Succeeded))
                 terminal = true;
             else return Error.New("Publication event is not admissible in the recorded installation sequence.");
         }
