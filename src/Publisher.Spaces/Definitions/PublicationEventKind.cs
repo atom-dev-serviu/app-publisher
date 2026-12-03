@@ -21,10 +21,11 @@ public sealed record PublicationEventKind : MaintainedSpace<PublicationEventKind
     public static PublicationEventKind CancelledBeforeStartup { get; } = new("CancelledBeforeStartup");
     public static PublicationEventKind RecoveryStarted { get; } = new("RecoveryStarted");
     public static PublicationEventKind RecoveryVerified { get; } = new("RecoveryVerified");
+    public static PublicationEventKind ConservedReverified { get; } = new("ConservedReverified");
     public static PublicationEventKind InterventionRequired { get; } = new("InterventionRequired");
 
     public static Seq<PublicationEventKind> All => LanguageExt.Prelude.Seq<PublicationEventKind>(
-        CopyStarted, CopyVerified, ConfigurationHandoffStarted, ConfigurationConfirmed, StartRequested, HealthVerified, WorkspaceCleanupStarted, WorkspaceCleanupVerified, FilesPublished, Succeeded, FailedBeforeStartup, CancelledBeforeStartup, RecoveryStarted, RecoveryVerified, InterventionRequired);
+        CopyStarted, CopyVerified, ConfigurationHandoffStarted, ConfigurationConfirmed, StartRequested, HealthVerified, WorkspaceCleanupStarted, WorkspaceCleanupVerified, FilesPublished, Succeeded, FailedBeforeStartup, CancelledBeforeStartup, RecoveryStarted, RecoveryVerified, ConservedReverified, InterventionRequired);
 
     public static Fin<PublicationEventKind> Transform(Input input) =>
         All.FirstOrDefault(k => k.Value == input.Value) is { } kind
