@@ -179,6 +179,40 @@ public sealed class TaggedCompositionTests
             var runtime = new PreparationAlgebra(sources,
                 v => registry.Acquire(v).Map(obs => { workspace = obs.Directory; return obs; }),
                 builder.Restore, builder.Build, builder.Publish);
+            // Generate the templates from the verified source without calling a
+            // build effect. This also verifies that the source checkout is removed.
+            if (!failSecond && !unhealthy)
+            {
+                var profileRoot = Path.Combine(fixture.FullName, "profiles");
+                Assert.True(new FileProfileRegistry(profileRoot).CreateAlgebra().TryCreate(profile).Run());
+                string? acquired = null;
+                var templates = new Publisher.Work.Prerequisites.ConfigurationTemplateAlgebra(sources,
+                    v => IO.lift(() =>
+                    {
+                        var checkout = TaggedCompositionInspector.AcquireFixture(v, new Dictionary<string, string>
+                        {
+                            ["example/composition"] = root, ["example/service"] = service
+                        });
+                        acquired = checkout.Workspace.FullName;
+                        return TaggedCompositionInspector.ReadConfiguration(checkout);
+                    }), new FileConfigurationTemplates(profileRoot).Create);
+                var tag = Success(PublicationTag.Transform(new("v0.1")));
+                Assert.True(GenerateConfigurationTemplates.Get(new(nameValue, tag, DeploymentEnvironment.Production))
+                    .Run(templates).IsFail);
+                Assert.Null(acquired);
+                var effect = GenerateConfigurationTemplates.Get(new(nameValue, tag, DeploymentEnvironment.Staging));
+                Assert.Null(acquired);
+                var generated = Success(effect.Run(templates));
+                Assert.NotNull(acquired);
+                Assert.False(Directory.Exists(acquired));
+                Assert.Equal(2, generated.Contract.Applications.Count());
+                Assert.Contains("\"Shared\": null", File.ReadAllText(Path.Combine(generated.Directory,
+                    "app-app-a", "appsettings.Staging.json")));
+                Assert.Contains("\"ServiceUrl\": null", File.ReadAllText(Path.Combine(generated.Directory,
+                    "app-app-b", "appsettings.Staging.json")));
+                Assert.True(effect.Run(templates).IsFail);
+                Assert.False(Directory.Exists(acquired));
+            }
             var outcome = PrepareComposition.Get(new(nameValue, Success(PublicationTag.Transform(new("v0.1"))),
                 DeploymentEnvironment.Staging)).Run(runtime);
             Assert.NotNull(workspace);
