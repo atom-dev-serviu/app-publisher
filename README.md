@@ -21,9 +21,9 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | Command | Current behavior |
 |---|---|
 | `scope` | Reports the first-cut boundary. |
-| `profile create NAME OWNER/REPO` | Registers a repository profile locally. |
+| `profile create NAME OWNER/REPO ENV [ENV]` | Registers a repository profile with at least one explicitly selected environment. |
 | `profile get NAME` / `profile list` | Reads registered profiles. |
-| `profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS` | Associates a discovered resource with an existing IIS application, per environment. |
+| `profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL` | Records an authorized IIS application, URL, physical destination and pool in the selected environment. |
 | `profile bindings NAME ENV` | Reads configured associations. |
 | `version resolve PROFILE TAG` | Resolves the selected latest eligible Composition tag. |
 | `composition inspect DIRECTORY` | Inspects supported AppHost declarations from a local directory; no revision verification. |
@@ -34,6 +34,28 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
 ENV is explicitly `Staging` or `Production`. `plan` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
+
+### Profiles and authorized destinations
+
+A profile requires at least one of Staging or Production, not both. Only explicitly selected environment files are created. For example, a Production-only server:
+
+```powershell
+app-publisher profile create demo example/composition Production
+app-publisher profile bind demo Production app-a "Example Site" "/app-a" "https://portal.example.invalid/app-a" "D:\\Applications\\AppA" "ExamplePool"
+app-publisher profile bindings demo Production
+```
+
+Profile files live under the current user's LocalApplicationData/AppPublisher/profiles:
+
+```text
+profile-demo/
+  profile.json
+  production.json
+```
+
+An environment file stores explicit per-application authorized destinations (including physical path and pool), not secrets. The operator may assemble its bindings incrementally; only exact coverage of a discovered Composition is sufficient for planning. There is no environment fallback, implicit creation or requirement to have the other environment. IIS observation must match the stored target; it does not grant permission to publish to a newly observed directory. The local bootstrap creates only Staging and records the derived physical paths/pools. Manual per-resource binding permits existing HTTPS/DNS URLs; automatic generation of customized TLS bindings, DNS or defaults/overrides is not part of this checkpoint.
+
+Old flat profile registrations are rejected instead of silently trusting observed IIS configuration. Back up and explicitly recreate/migrate them with the authorized destinations. There is no automatic migration, removal or environment-add/update command in this checkpoint.
 
 ### Prepare a local IIS laboratory
 

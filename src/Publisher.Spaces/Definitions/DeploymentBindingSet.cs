@@ -32,13 +32,8 @@ public sealed record DeploymentBindingSet : DiscreteSpace<DeploymentBindingSet>,
     {
         var expected = input.Topology.Applications.Select(a => a.Resource).ToHashSet();
         var actual = input.Bindings.Select(b => b.Resource).ToArray();
-        if (actual.Distinct().Count() != actual.Length || !expected.SetEquals(actual))
+        if (!expected.SetEquals(actual))
             return Error.New("Bindings must cover all and only the discovered applications: missing or unexpected resource.");
-        if (input.Bindings.Select(b => b.Application.SiteName + b.Application.VirtualPath)
-                .Distinct(StringComparer.OrdinalIgnoreCase).Count() != actual.Length)
-            return Error.New("Multiple resources share an IIS application identity.");
-        if (input.Bindings.Select(b => b.Address.Value).Distinct(StringComparer.OrdinalIgnoreCase).Count() != actual.Length)
-            return Error.New("Multiple resources share an application base address.");
         return new DeploymentBindingSet(input);
     }
 }
