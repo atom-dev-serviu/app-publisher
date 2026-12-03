@@ -7,3 +7,7 @@
 ## Modeling report
 
 HostPrerequisites and InitialSqlDatabase represent accepted snapshot evidence, not approval to deploy; composition identity/expected database identity and complete target coverage are explicit. SQL catalog identity is scoped to the provided connection; no authority to assert the applications' connection targets yet. CheckHostPrerequisites composes PlanInitialInstallation with a read-only host capability; CheckInitialDatabase only observes metadata through a credential-bound adapter. No effects in Spaces. Test negative/positive evidence, deferred effect, credential redaction, real directory access on disposable IIS, and real SQL empty/occupied. CI pending. SQL runtime configuration/SSO, server identity binding to profile, per-artifact compatibility, durable history and execution-time revalidation remain open. No claim that these independent diagnostics alone establish installation readiness.
+
+## Supersession — SQL observation removed (2026-12-03)
+
+The operator explicitly withdrew automated SQL Server availability and initial-database inspection. SQL readiness and the initially empty catalog remain external conditions owned by the environment administrator, not checked or certified by Publisher. Remove the SQL CLI, provider dependency, Spaces, Feature, adapters and disposable SQL test. No connection-string input, no SQL network effects. The earlier SQL evidence remains historical only. Host checks remain in scope.

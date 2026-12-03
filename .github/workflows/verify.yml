@@ -31,7 +31,3 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests -ExecuteApplications
-      - name: Verify synthetic SQL initial state
-        if: runner.os == 'Linux'
-        shell: bash
-        run: bash tests/fixtures/Verify-InitialSql.sh

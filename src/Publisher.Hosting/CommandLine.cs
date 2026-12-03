@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | database check DATABASE --sql-connection-stdin | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -61,21 +61,6 @@ public static class CommandLine
                         return 0;
                     }, Fail: _ => Fail("Publication journal missing or invalid; do not infer a clean installation.")),
                 Fail: e => Fail(e.ToString()));
-        }
-        if (args is ["database", "check", var databaseName, "--sql-connection-stdin"])
-        {
-            return SqlDatabaseReference.Transform(new(databaseName)).Match(Succ: database =>
-            {
-                var secret = ReadSecret(input, "SQL connection string (hidden): ");
-                if (string.IsNullOrWhiteSpace(secret) || secret.Any(char.IsControl))
-                    return Fail("An explicit SQL connection string is required.");
-                var checkedDatabase = CheckInitialDatabase.Get(new(database)).Run(
-                    new DatabasePrerequisiteAlgebra(new SqlInitialStateInspector(secret).Observe));
-                secret = null;
-                return checkedDatabase.Match(
-                    Succ: r => { output.WriteLine($"Initial empty database metadata observed: {r.Database.Database.Value} (ID {r.Database.ObservedDatabaseId}). No SQL mutation performed. Not publication authorization."); return 0; },
-                    Fail: e => Fail(e.ToString()));
-            }, Fail: e => Fail(e.ToString()));
         }
         if (args.Length is 5 or 6 && args[0] == "host" && args[1] == "check")
         {
@@ -274,7 +259,7 @@ public static class CommandLine
                     {
                         output.WriteLine("Plan and complete artifacts matched; current IIS target evidence rechecked.");
                         output.WriteLine("Workspace: " + r.Stage.Preparation.Workspace.Directory.Value);
-                        output.WriteLine("No deployment performed or authorized. External configuration, SQL, hosting runtime and permissions remain prerequisites.");
+                        output.WriteLine("No deployment performed or authorized. External configuration, hosting runtime and permissions remain prerequisites. SQL is the environment owner's responsibility.");
                         return 0;
                     }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
             }
@@ -340,7 +325,7 @@ public static class CommandLine
                         output.WriteLine($"Candidate initial installation: {plan.Bindings.Profile.Value} {plan.Composition.Version.Tag.Value} {plan.Bindings.Environment.Value}");
                         foreach (var application in plan.Applications)
                             output.WriteLine($"{application.Application.Resource.Value}\t{application.Destination.Value}\t{application.Pool.Value}\t{application.HealthAddress}");
-                        output.WriteLine("Pending checks before deployment: SQL initial state, external app configuration, permissions, hosting runtime and artifact disk capacity.");
+                        output.WriteLine("Pending checks before deployment: external app configuration, permissions, hosting runtime and artifact disk capacity. SQL is the environment owner's responsibility.");
                         output.WriteLine("Read-only candidate. No publication or authorization was performed.");
                         return 0;
                     }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));

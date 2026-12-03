@@ -17,6 +17,21 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public void Sql_inspection_command_is_no_longer_supported_and_does_not_read_credentials()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("synthetic-secret");
+        Assert.Equal(2, CommandLine.Run(["database", "check", "Example", "--sql-connection-stdin"], output, error, input: input));
+        Assert.Equal("synthetic-secret", input.ReadLine());
+        Assert.DoesNotContain("synthetic-secret", output.ToString() + error.ToString());
+        output.GetStringBuilder().Clear();
+        error.GetStringBuilder().Clear();
+        Assert.Equal(0, CommandLine.Run(["--help"], output, error));
+        Assert.DoesNotContain("database check", output.ToString());
+    }
+
+    [Fact]
     public void Unknown_command_fails_without_claiming_publication()
     {
         using var output = new StringWriter();

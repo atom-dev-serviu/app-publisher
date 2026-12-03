@@ -17,8 +17,3 @@ public sealed class HostPrerequisiteAlgebra(PlanInitialInstallation.Algebra plan
     public IO<IisEnvironmentObservation> Observe(DeploymentBindingSet bindings) => planning.Observe(bindings);
     public IO<HostPrerequisiteObservation> ObserveHost(InitialInstallationCandidate plan) => observeHost(plan);
 }
-public sealed class DatabasePrerequisiteAlgebra(Func<SqlDatabaseReference, IO<SqlInitialStateObservation>> observe)
-    : CheckInitialDatabase.Algebra
-{
-    public IO<SqlInitialStateObservation> Observe(SqlDatabaseReference database) => observe(database);
-}

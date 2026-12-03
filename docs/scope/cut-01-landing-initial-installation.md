@@ -50,3 +50,7 @@ Es viable ofrecer comandos para crear, consultar y validar perfiles del Publishe
 ## Pendientes de realización
 
 Definir formato y ubicación del perfil, entrada segura del PAT, gestión de expiración/revocación, configuración concreta del laboratorio (rutas, sitios, pools, endpoints, SQL, certificados y secretos), declaración de tags de participantes y criterios de selección de última versión. La existencia/validez de tags y la autorización real de publicación Landing no están certificadas. No introducir valores ficticios como configuración efectiva. Este documento consolida alcance; no define todavía clases, Features, Spaces, persistencia ni implementación.
+
+## Explicit operational amendment — 2026-12-03
+
+The environment owner, not Publisher, establishes SQL Server availability and initial database readiness. Publisher must not connect to SQL, request connection strings or block publication on a SQL inspection. This changes who verifies the initial boundary, not the real need for the appropriate database when applications start. No SQL migration rollback is introduced. Staging/Production appsettings are supplied and validated by the owner; Publisher generates null-only templates as agreed separately.
