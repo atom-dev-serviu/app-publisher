@@ -7,8 +7,8 @@ using VSlices.Work;
 namespace Publisher.Work.Publications.Features;
 
 // The caller supplies a staged candidate, not arbitrary source/destination paths.
-// The execution adapter must establish all operational preconditions. No CLI
-// binds this capability until actual application configuration is modeled.
+// The execution adapter establishes operational preconditions. Effective
+// application configuration belongs to the operator, not Publisher.
 public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallation, ExecuteInitialInstallation.Algebra,
     ExecuteInitialInstallation.Request, ExecuteInitialInstallation.Response>
 {
@@ -16,6 +16,7 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
     {
         IO<Unit> Revalidate(StagedInitialInstallation stage);
         IO<Unit> Copy(PlannedApplication target, PreparedApplication artifact);
+        IO<Unit> ConfirmOwnerConfiguration(StagedInitialInstallation stage);
         IO<Unit> Start(PlannedApplication target);
         IO<Unit> VerifyHealth(PlannedApplication target);
         IO<Unit> RecoverBeforeStartup(StagedInitialInstallation stage);
@@ -44,7 +45,7 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
     private static Fin<Response> Execute(StagedInitialInstallation stage, PublicationAttempt attempt, Algebra alg)
     {
         var id = attempt.CurrentState.Id;
-        bool startupMayHaveOccurred = false;
+        bool recoveryBlocked = false;
         void Record(PublicationEventKind kind, Option<ApplicationResourceReference> resource)
         {
             try
@@ -70,18 +71,26 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
                 Record(PublicationEventKind.CopyStarted, resource);
                 // If IIS status is unverified we cannot rule out an external
                 // worker seeing the copied files. Never infer safe rollback.
-                if (stage.Plan.IisStatusAbsolved) startupMayHaveOccurred = true;
+                if (stage.Plan.IisStatusAbsolved) recoveryBlocked = true;
                 alg.Copy(app, artifact).Run();
                 Record(PublicationEventKind.CopyVerified, resource);
             }
             if (!stage.Plan.IisStatusAbsolved)
             {
+                CheckCancellation();
+                Record(PublicationEventKind.ConfigurationHandoffStarted, Option<ApplicationResourceReference>.None);
+                // The operator can now modify the destination configuration.
+                // Even if startup never happens, those files are no longer ours to delete.
+                recoveryBlocked = true;
+                alg.ConfirmOwnerConfiguration(stage).Run();
+                CheckCancellation();
+                Record(PublicationEventKind.ConfigurationConfirmed, Option<ApplicationResourceReference>.None);
                 foreach (var app in stage.Plan.Applications)
                 {
                     CheckCancellation();
                     var resource = LanguageExt.Prelude.Some(app.Application.Resource);
                     Record(PublicationEventKind.StartRequested, resource);
-                    startupMayHaveOccurred = true;
+                    recoveryBlocked = true;
                     alg.Start(app).Run();
                     alg.VerifyHealth(app).Run();
                     Record(PublicationEventKind.HealthVerified, resource);
@@ -112,10 +121,10 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
             string lastPhase = attempt.LastRecordedPhase;
             try
             {
-                if (startupMayHaveOccurred)
+                if (recoveryBlocked)
                 {
                     Record(PublicationEventKind.InterventionRequired, Option<ApplicationResourceReference>.None);
-                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after possible startup or unverified IIS copy intent (last phase: {lastPhase}); explicit intervention required. No automatic recovery.");
+                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after owner configuration handoff, possible startup or unverified IIS copy intent (last phase: {lastPhase}); explicit intervention required. No automatic recovery.");
                 }
                 Record(cancelled ? PublicationEventKind.CancelledBeforeStartup : PublicationEventKind.FailedBeforeStartup,
                     Option<ApplicationResourceReference>.None);

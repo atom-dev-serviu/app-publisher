@@ -67,6 +67,29 @@ public sealed class MaterializationTests
         finally { root.Delete(true); }
     }
 
+    [Fact]
+    public void Owner_handoff_allows_only_the_selected_settings_file_to_change()
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-handoff-");
+        try
+        {
+            var source = Directory.CreateDirectory(Path.Combine(root.FullName, "source")).FullName;
+            var target = Directory.CreateDirectory(Path.Combine(root.FullName, "target")).FullName;
+            foreach (var name in new[] { "web.config", "App.dll", "App.deps.json", "App.runtimeconfig.json", "appsettings.Staging.json" })
+                File.WriteAllText(Path.Combine(source, name), name == "appsettings.Staging.json" ? "{}" : name);
+            var materializer = new VerifiedArtifactMaterializer(source, target, Manifest(source));
+            materializer.Copy();
+            File.WriteAllText(Path.Combine(target, "appsettings.Staging.json"), """{"Example":"owner-managed-fixture"}""");
+            materializer.VerifyAfterConfiguration(DeploymentEnvironment.Staging);
+            Assert.ThrowsAny<IOException>(materializer.VerifyInstalled);
+            Assert.ThrowsAny<IOException>(materializer.Recover);
+            File.WriteAllText(Path.Combine(target, "App.dll"), "changed");
+            Assert.ThrowsAny<IOException>(() => materializer.VerifyAfterConfiguration(DeploymentEnvironment.Staging));
+            Assert.Contains("owner-managed-fixture", File.ReadAllText(Path.Combine(target, "appsettings.Staging.json")));
+        }
+        finally { root.Delete(true); }
+    }
+
     [Theory]
     [InlineData("/https:example.invalid")]
     [InlineData("/http:other")]

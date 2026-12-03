@@ -6,7 +6,7 @@ public sealed class CommandLineTests
 {
     [Theory]
     [InlineData("--help", "Usage: app-publisher")]
-    [InlineData("scope", "Coordinated IIS publication is not implemented")]
+    [InlineData("scope", "coordinated local loopback IIS installation")]
     public void Informational_commands_succeed(string command, string expected)
     {
         using var output = new StringWriter();

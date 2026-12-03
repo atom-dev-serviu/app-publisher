@@ -9,6 +9,8 @@ public sealed record PublicationEventKind : MaintainedSpace<PublicationEventKind
     public string Value { get; }
     public static PublicationEventKind CopyStarted { get; } = new("CopyStarted");
     public static PublicationEventKind CopyVerified { get; } = new("CopyVerified");
+    public static PublicationEventKind ConfigurationHandoffStarted { get; } = new("ConfigurationHandoffStarted");
+    public static PublicationEventKind ConfigurationConfirmed { get; } = new("ConfigurationConfirmed");
     public static PublicationEventKind StartRequested { get; } = new("StartRequested");
     public static PublicationEventKind HealthVerified { get; } = new("HealthVerified");
     public static PublicationEventKind WorkspaceCleanupStarted { get; } = new("WorkspaceCleanupStarted");
@@ -22,7 +24,7 @@ public sealed record PublicationEventKind : MaintainedSpace<PublicationEventKind
     public static PublicationEventKind InterventionRequired { get; } = new("InterventionRequired");
 
     public static Seq<PublicationEventKind> All => LanguageExt.Prelude.Seq<PublicationEventKind>(
-        CopyStarted, CopyVerified, StartRequested, HealthVerified, WorkspaceCleanupStarted, WorkspaceCleanupVerified, FilesPublished, Succeeded, FailedBeforeStartup, CancelledBeforeStartup, RecoveryStarted, RecoveryVerified, InterventionRequired);
+        CopyStarted, CopyVerified, ConfigurationHandoffStarted, ConfigurationConfirmed, StartRequested, HealthVerified, WorkspaceCleanupStarted, WorkspaceCleanupVerified, FilesPublished, Succeeded, FailedBeforeStartup, CancelledBeforeStartup, RecoveryStarted, RecoveryVerified, InterventionRequired);
 
     public static Fin<PublicationEventKind> Transform(Input input) =>
         All.FirstOrDefault(k => k.Value == input.Value) is { } kind

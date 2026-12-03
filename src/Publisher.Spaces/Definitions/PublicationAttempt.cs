@@ -38,6 +38,8 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
     // if a process crashes before observing any SQL effect.
     public bool StartupMayHaveOccurred => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.StartRequested ||
         (CurrentState.Manifest.IisStatusAbsolved && e.Kind == PublicationEventKind.CopyStarted));
+    public bool OwnerConfigurationMayHaveChanged => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.ConfigurationHandoffStarted);
+    public bool ConfigurationConfirmed => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.ConfigurationConfirmed);
     public bool FilesPublished => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.FilesPublished;
     public bool Succeeded => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.Succeeded;
     public bool RecoveryVerified => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.RecoveryVerified;
@@ -69,6 +71,7 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
         int copied = 0, healthy = 0;
         bool copyPending = false, startPending = false, startupRequested = false;
         bool failedBefore = false, recovering = false, terminal = false, cleanupStarted = false, cleanupVerified = false;
+        bool handoffStarted = false, configurationConfirmed = false;
         var previousTime = openedAt;
         foreach (var item in history)
         {
@@ -88,8 +91,8 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
             }
             if (kind == PublicationEventKind.FailedBeforeStartup || kind == PublicationEventKind.CancelledBeforeStartup)
             {
-                if (startupRequested || (manifest.IisStatusAbsolved && (copyPending || copied > 0)))
-                    return Error.New("Startup may have occurred; explicit intervention is required, not automatic recovery.");
+                if (startupRequested || handoffStarted || (manifest.IisStatusAbsolved && (copyPending || copied > 0)))
+                    return Error.New("Startup or owner configuration changes may have occurred; explicit intervention is required, not automatic recovery.");
                 failedBefore = true;
                 continue;
             }
@@ -97,7 +100,13 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
                 copyPending = true;
             else if (kind == PublicationEventKind.CopyVerified && copyPending && ResourceIs(copied))
             { copyPending = false; copied++; }
-            else if (kind == PublicationEventKind.StartRequested && !manifest.IisStatusAbsolved && copied == order.Length && !startPending && ResourceIs(healthy))
+            else if (kind == PublicationEventKind.ConfigurationHandoffStarted && manifest.ConfigurationHandoffRequired &&
+                copied == order.Length && !copyPending && !handoffStarted && !startupRequested)
+                handoffStarted = true;
+            else if (kind == PublicationEventKind.ConfigurationConfirmed && handoffStarted && !configurationConfirmed)
+                configurationConfirmed = true;
+            else if (kind == PublicationEventKind.StartRequested && !manifest.IisStatusAbsolved && copied == order.Length &&
+                (!manifest.ConfigurationHandoffRequired || configurationConfirmed) && !startPending && ResourceIs(healthy))
             { startupRequested = true; startPending = true; }
             else if (kind == PublicationEventKind.HealthVerified && startPending && ResourceIs(healthy))
             { startPending = false; healthy++; }

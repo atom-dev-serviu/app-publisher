@@ -11,7 +11,8 @@ public sealed class InstallationExecutionAlgebra(PublicationJournalAlgebra journ
     Func<PlannedApplication, IO<Unit>> verifyHealth,
     Func<StagedInitialInstallation, IO<Unit>> recover,
     Func<PreparationWorkspace, IO<Unit>> cleanup,
-    Func<IO<bool>> cancelled) : ExecuteInitialInstallation.Algebra
+    Func<IO<bool>> cancelled,
+    Func<StagedInitialInstallation, IO<Unit>>? confirmConfiguration = null) : ExecuteInitialInstallation.Algebra
 {
     public IO<Guid> NewId() => journal.NewId();
     public IO<DateTimeOffset> Now() => journal.Now();
@@ -20,6 +21,9 @@ public sealed class InstallationExecutionAlgebra(PublicationJournalAlgebra journ
     public IO<bool> TryAdvance(PublicationAttempt expected, PublicationAttempt proposed) => journal.TryAdvance(expected, proposed);
     public IO<Unit> Revalidate(StagedInitialInstallation stage) => revalidate(stage);
     public IO<Unit> Copy(PlannedApplication target, PreparedApplication artifact) => copy(target, artifact);
+    public IO<Unit> ConfirmOwnerConfiguration(StagedInitialInstallation stage) => confirmConfiguration is null
+        ? IO.lift<Unit>(() => throw new InvalidOperationException("Explicit owner configuration confirmation is required."))
+        : confirmConfiguration(stage);
     public IO<Unit> Start(PlannedApplication target) => start(target);
     public IO<Unit> VerifyHealth(PlannedApplication target) => verifyHealth(target);
     public IO<Unit> RecoverBeforeStartup(StagedInitialInstallation stage) => recover(stage);

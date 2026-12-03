@@ -9,10 +9,11 @@ using Publisher.Work.Prerequisites.Features;
 
 namespace Publisher.Grounding;
 
-// First grounded executor, deliberately limited to disposable dedicated root sites
-// with explicit local HTTP bindings. The production Hosting has no access to it.
-// General IIS/DNS/TLS and application configuration need a distinct verified boundary.
-internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registry, CancellationToken cancellation = default, TimeSpan? healthTimeout = null)
+// Coordinated first installation on explicitly authorized dedicated local
+// root sites. General IIS sub-applications, DNS and TLS remain unsupported.
+public sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registry, string profileRoot, string journalRoot,
+    Func<StagedInitialInstallation, IO<Unit>> confirmOwnerConfiguration,
+    CancellationToken cancellation = default, TimeSpan? healthTimeout = null)
 {
     private readonly Dictionary<ApplicationResourceReference, VerifiedArtifactMaterializer> materializers = new();
     private StagedInitialInstallation? accepted;
@@ -21,14 +22,12 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
         "System32", "inetsrv", "appcmd.exe");
 
     public InstallationExecutionAlgebra CreateAlgebra(PublicationJournalAlgebra journal) => new(journal,
-        Revalidate, Copy, Start, VerifyHealth, Recover, Cleanup, () => IO.lift(() => cancellation.IsCancellationRequested));
+        Revalidate, Copy, Start, VerifyHealth, Recover, Cleanup, () => IO.lift(() => cancellation.IsCancellationRequested), ConfirmConfiguration);
 
     private IO<Unit> Revalidate(StagedInitialInstallation stage) => IO.lift(() =>
     {
-        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
-            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-            Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") != "true")
-            throw new InvalidOperationException("The grounded loopback executor is restricted to disposable Windows IIS CI.");
+        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || stage.Plan.IisStatusAbsolved)
+            throw new InvalidOperationException("Strict coordinated local IIS publication requires x64 Windows and verified IIS mode.");
         if (accepted is not null) throw new InvalidOperationException("Execution adapter is single-use.");
         _ = registry.RequireOwned(stage.Preparation.Workspace);
         var current = new IisEnvironmentInspector().Observe(stage.Plan.Bindings).Run();
@@ -39,8 +38,9 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
         {
             RequireSite(target, stopped: true);
             var artifact = stage.Preparation.Applications.Single(a => a.Application == target.Application);
-            if (VerifiedArtifactMaterializer.Overlaps(stage.Preparation.Workspace.Directory.Value, target.Destination.Value))
-                throw new IOException("Installation destination overlaps the source workspace.");
+            if (new[] { stage.Preparation.Workspace.Directory.Value, profileRoot, journalRoot }
+                .Any(path => VerifiedArtifactMaterializer.Overlaps(path, target.Destination.Value)))
+                throw new IOException("Installation destination overlaps Publisher-owned storage.");
             var materializer = new VerifiedArtifactMaterializer(artifact.Directory.Value, target.Destination.Value, artifact.Manifest);
             materializer.Preflight();
             materializers.Add(target.Application.Resource, materializer);
@@ -58,11 +58,31 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
         return LanguageExt.Prelude.unit;
     });
 
+    private IO<Unit> ConfirmConfiguration(StagedInitialInstallation stage) => IO.lift(() =>
+    {
+        if (accepted != stage) throw new InvalidOperationException("Configuration handoff is not part of the accepted attempt.");
+        foreach (var target in stage.Plan.Applications)
+        {
+            RequireSite(target, stopped: true);
+            materializers[target.Application.Resource].VerifyInstalled();
+        }
+        cancellation.ThrowIfCancellationRequested();
+        confirmOwnerConfiguration(stage).Run();
+        cancellation.ThrowIfCancellationRequested();
+        foreach (var target in stage.Plan.Applications)
+        {
+            RequireSite(target, stopped: true);
+            materializers[target.Application.Resource].VerifyAfterConfiguration(stage.Preparation.Environment);
+        }
+        _ = Require(CheckStagedPrerequisites.Get(new(stage)).Run(new StagedPrerequisiteInspector().CreateAlgebra()));
+        return LanguageExt.Prelude.unit;
+    });
+
     private IO<Unit> Start(PlannedApplication target) => IO.lift(() =>
     {
         RequireAccepted(target);
         RequireSite(target, stopped: true);
-        materializers[target.Application.Resource].VerifyInstalled();
+        materializers[target.Application.Resource].VerifyAfterConfiguration(accepted!.Preparation.Environment);
         StartObject("apppool", "apppool.name", target.Pool.Value);
         StartObject("site", "site.name", target.Binding.Application.SiteName);
         RequireSite(target, stopped: false);
@@ -139,15 +159,17 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
             throw new InvalidOperationException("Effect target is not part of the accepted staged installation.");
     }
 
+    private static bool SafeName(string value) => value.Length is > 0 and <= 128 &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ' ');
+
     internal static void RequireSite(PlannedApplication target, bool stopped, bool requireWorker = false)
     {
         var site = target.Binding.Application.SiteName;
         var pool = target.Pool.Value;
         var address = new Uri(target.Binding.Address.Value);
         if (target.Binding.Application.VirtualPath != "/" || address.Scheme != "http" || address.Host != "127.0.0.1" ||
-            address.AbsolutePath != "/" || pool != site || !site.StartsWith("AppPublisher-Lab-ci-", StringComparison.Ordinal) ||
-            site.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
-            throw new InvalidOperationException("Only isolated fixture root sites with exact loopback HTTP bindings are supported.");
+            address.AbsolutePath != "/" || !SafeName(site) || !SafeName(pool))
+            throw new InvalidOperationException("Coordinated publication currently supports dedicated root sites with exact loopback HTTP bindings and simple IIS names. Use explicit manual mode for other layouts.");
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(target.Destination.Value);
         using var resource = typeof(LoopbackIisInstallation).Assembly.GetManifestResourceStream("Publisher.Grounding.VerifyIsolatedIisTarget.ps1")
             ?? throw new IOException("Embedded target observation is missing.");

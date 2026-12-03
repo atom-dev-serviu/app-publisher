@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -34,7 +34,7 @@ public static class CommandLine
         {
             output.WriteLine("Cut 01: initial installation of a Composition on prepared Windows/IIS infrastructure.");
             output.WriteLine("Acceptance: all participating Hosting health checks.");
-            output.WriteLine("Status: inspection, planning, preparation and explicit manual file publication. Coordinated IIS publication is not implemented in the CLI.");
+            output.WriteLine("Status: manual file publication and coordinated local loopback IIS installation with explicit owner configuration handoff. Other IIS layouts require manual mode.");
             return 0;
         }
 
@@ -59,6 +59,10 @@ public static class CommandLine
                         output.WriteLine($"Profile: {state.Manifest.Bindings.Profile.Value}; environment: {state.Manifest.Bindings.Environment.Value}");
                         foreach (var e in state.Events)
                             output.WriteLine($"{e.ObservedAt:O}\t{e.Kind.Value}\t{e.Resource.Match(Some: resource => resource.Value, None: () => "-")}");
+                        if (attempt.OwnerConfigurationMayHaveChanged)
+                            output.WriteLine(attempt.ConfigurationConfirmed
+                                ? "Owner configuration confirmation recorded; effective values were not inspected."
+                                : "Configuration handoff began but confirmation is not recorded; preserve owner-managed files.");
                         if (attempt.FilesPublished)
                             output.WriteLine("Files published; IIS status absolved. Manual configuration/startup/health pending. Not a completed IIS installation.");
                         else if (!attempt.Succeeded && !attempt.RecoveryVerified)
@@ -245,8 +249,10 @@ public static class CommandLine
             bool publish = args[0] == "publish";
             if (publish)
             {
-                if (!flags.Contains("--absolve-iis-status") || flags.Count(f => f == "--apply") != 1)
-                    return Fail("Only manual file publication is available. Explicit --absolve-iis-status and --apply are required; keep destinations offline and configure IIS/appsettings afterward.");
+                if (flags.Count(f => f == "--apply") != 1)
+                    return Fail("Explicit --apply is required exactly once. Use --absolve-iis-status only for manual file publication.");
+                if (!flags.Contains("--absolve-iis-status") && (input is not null || Console.IsInputRedirected))
+                    return Fail("Coordinated local IIS publication requires an interactive terminal for owner configuration confirmation. Use --absolve-iis-status for file-only publication.");
                 flags = flags.Where(f => f != "--apply").ToArray();
             }
             if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
@@ -292,14 +298,38 @@ public static class CommandLine
                             try
                             {
                                 var journal = new FilePublicationJournal(journalRoot).CreateAlgebra();
-                                var execution = new ManualFileInstallation(registry, root, journalRoot, cancellation.Token).CreateAlgebra(journal);
+                                var execution = absolve
+                                    ? new ManualFileInstallation(registry, root, journalRoot, cancellation.Token).CreateAlgebra(journal)
+                                    : new LoopbackIisInstallation(registry, root, journalRoot, staged => IO.lift(() =>
+                                    {
+                                        output.WriteLine("All application files copied. IIS sites and pools remain stopped.");
+                                        output.WriteLine("Complete the following environment configuration files outside Publisher. Do not enter values here:");
+                                        foreach (var target in staged.Plan.Applications)
+                                            output.WriteLine(Path.Combine(target.Destination.Value, $"appsettings.{staged.Preparation.Environment.Value}.json"));
+                                        output.WriteLine("Confirm that configuration and external prerequisites are ready. Press Y to authorize startup, N or Escape to stop.");
+                                        output.Flush();
+                                        while (true)
+                                        {
+                                            cancellation.Token.ThrowIfCancellationRequested();
+                                            if (!Console.KeyAvailable)
+                                            {
+                                                cancellation.Token.WaitHandle.WaitOne(100);
+                                                continue;
+                                            }
+                                            var key = Console.ReadKey(intercept: true);
+                                            if (key.Key == ConsoleKey.Y) return LanguageExt.Prelude.unit;
+                                            if (key.Key is ConsoleKey.N or ConsoleKey.Escape) throw new OperationCanceledException();
+                                        }
+                                    }), cancellation.Token).CreateAlgebra(journal);
                                 return ExecuteInitialInstallation.Get(new(r.Stage)).Run(execution).Match(
                                     Succ: installed =>
                                     {
-                                        output.WriteLine($"Files published: {installed.Attempt.CurrentState.Id.Value:D}");
+                                        output.WriteLine($"{(installed.Attempt.FilesPublished ? "Files published" : "Coordinated local installation succeeded")}: {installed.Attempt.CurrentState.Id.Value:D}");
                                         foreach (var target in r.Stage.Plan.Applications)
                                             output.WriteLine(target.Application.Resource.Value + "\t" + target.Destination.Value);
-                                        output.WriteLine("IIS unverified. Complete appsettings, configure IIS and start/verify the applications manually. No full installation certified.");
+                                        output.WriteLine(installed.Attempt.FilesPublished
+                                            ? "IIS unverified. Complete appsettings, configure IIS and start/verify the applications manually. No full installation certified."
+                                            : "All planned local Hosting health checks passed; owner-managed settings were not inspected.");
                                         return 0;
                                     }, Fail: e => Fail(e.ToString()));
                             }

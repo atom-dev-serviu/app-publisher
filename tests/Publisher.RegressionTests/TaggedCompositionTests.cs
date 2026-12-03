@@ -124,7 +124,8 @@ public sealed class TaggedCompositionTests
                       """
                     : """
                       var app = WebApplication.CreateBuilder(args).Build();
-                      app.MapGet("/healthz", () => Results.Ok());
+                      app.MapGet("/healthz", () => app.Configuration["Example:Shared"] == "owner-managed-fixture"
+                          ? Results.Ok() : Results.StatusCode(503));
                       app.Run();
                       """);
             }
@@ -354,7 +355,11 @@ public sealed class TaggedCompositionTests
             // First, prove recovery on actual file copies with a cancellation
             // before the first startup. The failed workspace remains diagnostic evidence.
             using var cancel = new CancellationTokenSource();
-            var baseRuntime = new LoopbackIisInstallation(registry, cancel.Token).CreateAlgebra(cancelJournal);
+            var fixtureProfileRoot = Path.Combine(fixture, "profiles");
+            var fixtureJournalRoot = Path.Combine(fixture, "journal");
+            var baseRuntime = new LoopbackIisInstallation(registry, fixtureProfileRoot, fixtureJournalRoot,
+                _ => IO.lift<Unit>(() => throw new InvalidOperationException("Cancelled fixture must never begin configuration handoff.")), cancel.Token)
+                .CreateAlgebra(cancelJournal);
             var cancelling = new Publisher.Work.Publications.InstallationExecutionAlgebra(cancelJournal,
                 baseRuntime.Revalidate, (target, artifact) => baseRuntime.Copy(target, artifact).Map(u =>
                 {
@@ -390,7 +395,22 @@ public sealed class TaggedCompositionTests
                     if (written) attemptId = attempt.CurrentState.Id;
                     return written;
                 }), journal.Find, journal.TryAdvance);
-            var grounded = new LoopbackIisInstallation(registry, healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)
+            var grounded = new LoopbackIisInstallation(registry, fixtureProfileRoot, fixtureJournalRoot, staged => IO.lift(() =>
+                {
+                    Assert.NotNull(attemptId);
+                    var handoff = Success(GetPublicationAttempt.Get(new(attemptId!)).Run(journal)).Attempt;
+                    Assert.True(handoff.OwnerConfigurationMayHaveChanged);
+                    Assert.False(handoff.StartupMayHaveOccurred);
+                    Assert.False(handoff.ConfigurationConfirmed);
+                    foreach (var target in staged.Plan.Applications)
+                    {
+                        Assert.Equal("Stopped", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));
+                        var settings = Path.Combine(target.Destination.Value, "appsettings.Staging.json");
+                        Assert.Contains("\"Shared\": null", File.ReadAllText(settings));
+                        File.WriteAllText(settings, """{"Example":{"Shared":"owner-managed-fixture"}}""");
+                    }
+                    return LanguageExt.Prelude.unit;
+                }), healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)
                 .CreateAlgebra(trackedJournal);
             var runtime = grounded;
             var result = ExecuteInitialInstallation.Get(new(stage)).Run(runtime);
@@ -413,6 +433,11 @@ public sealed class TaggedCompositionTests
             }
             var installed = Success(result).Attempt;
             Assert.True(installed.Succeeded);
+            Assert.True(installed.ConfigurationConfirmed);
+            Assert.DoesNotContain("owner-managed-fixture", File.ReadAllText(Path.Combine(fixtureJournalRoot,
+                "attempt-" + installed.CurrentState.Id.Value.ToString("N") + ".json")));
+            Assert.All(lab.Targets, target => Assert.Contains("owner-managed-fixture",
+                File.ReadAllText(Path.Combine(target.Destination.Value, "appsettings.Staging.json"))));
             Assert.Equal(installed, Success(GetPublicationAttempt.Get(new(installed.CurrentState.Id)).Run(journal)).Attempt);
             Assert.False(Directory.Exists(prepared.Workspace.Directory.Value));
             Assert.True(Directory.Exists(priorWorkspace.Directory.Value));

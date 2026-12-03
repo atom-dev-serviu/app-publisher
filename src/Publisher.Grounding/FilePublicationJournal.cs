@@ -45,6 +45,8 @@ public sealed class FilePublicationJournal(string root)
     private IO<bool> Create(PublicationAttempt attempt) => IO.lift(() =>
     {
         if (attempt.CurrentState.Events.Any()) throw new InvalidOperationException("A new journal must start before any effect.");
+        if (!attempt.CurrentState.Manifest.IisStatusAbsolved && !attempt.CurrentState.Manifest.ConfigurationHandoffRequired)
+            throw new InvalidOperationException("New coordinated attempts must require owner configuration handoff.");
         CheckRoot(true);
         using var gate = Lock(Path.Combine(directory, ".open.lock"));
         _ = Require(InitialAttemptAdmission.Transform(new(attempt, ReadHistory())));
@@ -127,7 +129,7 @@ public sealed class FilePublicationJournal(string root)
             manifest.Bindings.Bindings.Select(b => new StoredBinding(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
                 b.Address.Value, b.Destination.Value, b.Pool.Value)).ToImmutableArray(),
             preparation.Applications.Select(a => new ArtifactObservation(a.Application.Resource.Value, a.Directory.Value, a.Environment.Value,
-                a.Manifest.Files.Select(f => new ArtifactFileObservation(f.RelativePath, f.Sha256, f.Length)).ToImmutableArray())).ToImmutableArray(), manifest.IisStatusAbsolved);
+                a.Manifest.Files.Select(f => new ArtifactFileObservation(f.RelativePath, f.Sha256, f.Length)).ToImmutableArray())).ToImmutableArray(), manifest.IisStatusAbsolved, manifest.ConfigurationHandoffRequired);
         return new StoredAttempt(1, state.Id.Value, state.OpenedAt, stored, state.Events.Select(e =>
             new StoredEvent(e.Kind.Value, e.Resource.Match<string?>(Some: r => r.Value, None: () => null), e.ObservedAt)).ToImmutableArray());
     }
@@ -154,12 +156,12 @@ public sealed class FilePublicationJournal(string root)
         var prepared = raw.Artifacts.Select(a => Require(PreparedApplication.Transform(new(workspace,
             workspace.Composition.Topology.Applications.Single(app => app.Resource.Value == a.Resource), environment, a)))).ToImmutableArray();
         var preparation = Require(PreparedComposition.Transform(new(workspace, environment, prepared)));
-        return Require(PublicationAttemptManifest.Transform(new(set, preparation, raw.IisStatusAbsolved)));
+        return Require(PublicationAttemptManifest.Transform(new(set, preparation, raw.IisStatusAbsolved, raw.ConfigurationHandoffRequired)));
     }
 
     private sealed record StoredAttempt(int Format, Guid Id, DateTimeOffset OpenedAt, StoredManifest Manifest, ImmutableArray<StoredEvent> Events);
     private sealed record StoredManifest(string Profile, string Environment, string Repository, string Tag,
-        SourceWorkspaceObservation Workspace, ImmutableArray<StoredBinding> Bindings, ImmutableArray<ArtifactObservation> Artifacts, bool IisStatusAbsolved = false);
+        SourceWorkspaceObservation Workspace, ImmutableArray<StoredBinding> Bindings, ImmutableArray<ArtifactObservation> Artifacts, bool IisStatusAbsolved = false, bool ConfigurationHandoffRequired = false);
     private sealed record StoredBinding(string Resource, string Site, string VirtualPath, string Address, string Destination, string Pool);
     private sealed record StoredEvent(string Kind, string? Resource, DateTimeOffset ObservedAt);
 }

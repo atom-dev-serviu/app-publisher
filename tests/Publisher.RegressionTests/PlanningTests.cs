@@ -152,7 +152,7 @@ public sealed class PlanningTests
         var artifacts = c.Topology.Applications.Select(a => new ArtifactObservation(a.Resource.Value,
             Path.Combine(workspace.Directory.Value, "artifacts", a.Resource.Value), "Staging",
             [new("web.config", hash, 10), new("Hosting.dll", hash, 10), new("Hosting.deps.json", hash, 10),
-                new("Hosting.runtimeconfig.json", hash, 10)])).ToImmutableArray();
+                new("Hosting.runtimeconfig.json", hash, 10), new("appsettings.Staging.json", hash, 10)])).ToImmutableArray();
         var prepared = Success(PreparedComposition.Transform(new(workspace, DeploymentEnvironment.Staging,
             workspace.Composition.Topology.Applications.Select(a => Success(PreparedApplication.Transform(new(workspace,
                 a, DeploymentEnvironment.Staging, artifacts.Single(f => f.Resource == a.Resource.Value))))).ToImmutableArray())));
@@ -287,6 +287,13 @@ public sealed class PlanningTests
                 Success(Event(PublicationEventKind.CopyStarted, resource));
                 Success(Event(PublicationEventKind.CopyVerified, resource));
             }
+            Assert.True(Event(PublicationEventKind.StartRequested, "service-a").IsFail);
+            Assert.True(Event(PublicationEventKind.ConfigurationConfirmed).IsFail);
+            var handoff = Success(Event(PublicationEventKind.ConfigurationHandoffStarted)).Attempt;
+            Assert.True(handoff.OwnerConfigurationMayHaveChanged);
+            Assert.False(handoff.StartupMayHaveOccurred);
+            Assert.True(Event(PublicationEventKind.CancelledBeforeStartup).IsFail);
+            Success(Event(PublicationEventKind.ConfigurationConfirmed));
             var started = Success(Event(PublicationEventKind.StartRequested, "service-a")).Attempt;
             Assert.True(started.StartupMayHaveOccurred);
             Assert.Equal(started, Read());
@@ -309,7 +316,7 @@ public sealed class PlanningTests
     public void Publication_attempt_accepts_complete_sequence_or_verified_prestartup_recovery(bool recover)
     {
         var stage = JournalStage();
-        var manifest = Success(PublicationAttemptManifest.Transform(new(stage.Plan.Bindings, stage.Preparation)));
+        var manifest = Success(PublicationAttemptManifest.Transform(new(stage.Plan.Bindings, stage.Preparation, false, true)));
         var id = Success(PublicationAttemptId.Transform(new(Guid.NewGuid())));
         var now = DateTimeOffset.UtcNow;
         var attempt = Success(PublicationAttempt.Transform(new(id, manifest, now, [])));
@@ -338,6 +345,8 @@ public sealed class PlanningTests
         }
         else
         {
+            Event(PublicationEventKind.ConfigurationHandoffStarted);
+            Event(PublicationEventKind.ConfigurationConfirmed);
             foreach (var resource in new[] { "service-a", "product-b" })
             {
                 Event(PublicationEventKind.StartRequested, resource);
@@ -394,6 +403,7 @@ public sealed class PlanningTests
     [InlineData("late-health")]
     [InlineData("cancel-after-start")]
     [InlineData("journal-before-copy")]
+    [InlineData("configuration")]
     public void Executor_journals_before_effects_and_preserves_uncertainty(string scenario)
     {
         var root = Directory.CreateTempSubdirectory("publisher-execution-");
@@ -435,7 +445,8 @@ public sealed class PlanningTests
                 }),
                 _ => Effect("recover", "RecoveryStarted", scenario == "recovery"),
                 _ => Effect("cleanup", "WorkspaceCleanupStarted", scenario == "cleanup"),
-                () => IO.lift(() => scenario == "cancel" || (scenario == "cancel-after-start" && effects.Any(e => e.StartsWith("start:")))));
+                () => IO.lift(() => scenario == "cancel" || (scenario == "cancel-after-start" && effects.Any(e => e.StartsWith("start:")))),
+                _ => Effect("configuration", "ConfigurationHandoffStarted", scenario == "configuration"));
             var execution = ExecuteInitialInstallation.Get(new(stage));
             Assert.Empty(effects);
             var result = execution.Run(runtime);
@@ -451,7 +462,7 @@ public sealed class PlanningTests
             {
                 Assert.True(Success(result).Attempt.Succeeded);
                 Assert.Equal("Succeeded", recorded.LastRecordedPhase);
-                Assert.Equal(new[] { "preflight", "copy:service-a", "copy:product-b", "start:service-a", "health:service-a",
+                Assert.Equal(new[] { "preflight", "copy:service-a", "copy:product-b", "configuration", "start:service-a", "health:service-a",
                     "start:product-b", "health:product-b", "health:service-a", "health:product-b", "cleanup" }, effects);
             }
             else
@@ -471,8 +482,8 @@ public sealed class PlanningTests
                     Assert.Equal(new[] { "preflight", "copy:service-a" }, effects);
                 }
                 else Assert.True(recorded.InterventionRequired);
-                if (scenario is "start" or "health" or "cleanup" or "late-health" or "cancel-after-start") Assert.DoesNotContain("recover", effects);
-                if (scenario is "copy" or "cancel" or "recovery" or "journal" or "journal-before-copy")
+                if (scenario is "start" or "health" or "cleanup" or "late-health" or "cancel-after-start" or "configuration") Assert.DoesNotContain("recover", effects);
+                if (scenario is "copy" or "cancel" or "recovery" or "journal" or "journal-before-copy" or "configuration")
                     Assert.DoesNotContain(effects, e => e.StartsWith("start:", StringComparison.Ordinal));
             }
         }

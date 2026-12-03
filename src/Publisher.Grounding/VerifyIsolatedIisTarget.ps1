@@ -23,6 +23,14 @@ try {
     if ($site.Bindings.Count -ne 1 -or $site.Bindings[0].Protocol -ne 'http' -or
         $site.Bindings[0].BindingInformation -ne ('127.0.0.1:{0}:' -f $target.Port) -or
         $site.ServerAutoStart -or $pool.AutoStart) { throw 'Unexpected binding or auto-start.' }
+    foreach ($otherSite in $manager.Sites) {
+        if ($otherSite.Name -eq $site.Name) { continue }
+        foreach ($binding in $otherSite.Bindings) {
+            if ($binding.Protocol -eq 'http' -and $null -ne $binding.EndPoint -and $binding.EndPoint.Port -eq $target.Port) {
+                throw 'Another HTTP site claims the same local port.'
+            }
+        }
+    }
     $phase = 'physical path'
     function Canonical([string]$value) {
         $expanded = [Environment]::ExpandEnvironmentVariables($value)
