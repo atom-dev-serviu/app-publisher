@@ -11,7 +11,7 @@ public sealed record HealthCheckPath : DiscreteSpace<HealthCheckPath>, Transform
     public static Fin<HealthCheckPath> Transform(Input input)
     {
         if (string.IsNullOrWhiteSpace(input.Value) || !input.Value.StartsWith('/') ||
-            input.Value.Any(c => char.IsControl(c) || c is '\\' or '?' or '#' or '%' || char.IsWhiteSpace(c)) ||
+            input.Value.Any(c => char.IsControl(c) || c is '\\' or '?' or '#' or '%' or ':' || char.IsWhiteSpace(c)) ||
             (input.Value != "/" && input.Value[1..].Split('/').Any(p => p is "" or "." or "..")))
             return Error.New("Expected an application-relative health route without traversal, query or fragment.");
         return new HealthCheckPath(input.Value);

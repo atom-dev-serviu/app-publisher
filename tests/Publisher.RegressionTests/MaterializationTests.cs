@@ -68,6 +68,13 @@ public sealed class MaterializationTests
     }
 
     [Theory]
+    [InlineData("/https:example.invalid")]
+    [InlineData("/http:other")]
+    [InlineData("//example.invalid")]
+    public void Health_route_cannot_replace_the_authorized_base_address(string path) =>
+        Assert.True(HealthCheckPath.Transform(new(path)).IsFail);
+
+    [Theory]
     [InlineData("NUL.dll")]
     [InlineData("COM1.txt")]
     [InlineData("folder/PRN")]

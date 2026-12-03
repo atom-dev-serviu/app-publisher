@@ -92,10 +92,12 @@ public sealed class TaggedCompositionTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Real_dotnet_preparation_requires_every_application_to_publish(bool failSecond)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Real_dotnet_preparation_requires_every_application_to_publish(bool failSecond, bool unhealthy)
     {
+        if (unhealthy && Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") != "true") return;
         var fixture = Directory.CreateTempSubdirectory("publisher-build-");
         PreparationWorkspaceRegistry? registry = null;
         try
@@ -114,6 +116,11 @@ public sealed class TaggedCompositionTests
                     """);
                 File.WriteAllText(Path.Combine(dir, "Program.cs"), failSecond && name == "B"
                     ? "this is not valid C#;"
+                    : unhealthy && name == "B" ? """
+                      var app = WebApplication.CreateBuilder(args).Build();
+                      app.MapGet("/healthz", () => Results.StatusCode(503));
+                      app.Run();
+                      """
                     : """
                       var app = WebApplication.CreateBuilder(args).Build();
                       app.MapGet("/healthz", () => Results.Ok());
@@ -187,7 +194,7 @@ public sealed class TaggedCompositionTests
                     Assert.Contains("Staging", config);
                 }
                 if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS") == "true")
-                    ExerciseIisInstallation(fixture.FullName, registry, builder, prepared);
+                    ExerciseIisInstallation(fixture.FullName, registry, builder, prepared, unhealthy);
             }
             registry.DeleteOwnedWorkspaces();
             Assert.False(Directory.Exists(workspace));
@@ -203,7 +210,7 @@ public sealed class TaggedCompositionTests
     }
 
     private static void ExerciseIisInstallation(string fixture, PreparationWorkspaceRegistry registry,
-        DotnetArtifactBuilder builder, PreparedComposition prepared)
+        DotnetArtifactBuilder builder, PreparedComposition prepared, bool unhealthy)
     {
         Assert.True(OperatingSystem.IsWindows());
         Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
@@ -251,8 +258,33 @@ public sealed class TaggedCompositionTests
             });
 
             // A fresh execution must be admissible after verified recovery.
-            var runtime = new LoopbackIisInstallation(registry).CreateAlgebra(journal);
+            PublicationAttemptId? attemptId = null;
+            var trackedJournal = new Publisher.Work.Publications.PublicationJournalAlgebra(journal.NewId, journal.Now,
+                attempt => journal.TryCreate(attempt).Map(written =>
+                {
+                    if (written) attemptId = attempt.CurrentState.Id;
+                    return written;
+                }), journal.Find, journal.TryAdvance);
+            var runtime = new LoopbackIisInstallation(registry, healthTimeout: unhealthy ? TimeSpan.FromSeconds(30) : null)
+                .CreateAlgebra(trackedJournal);
             var result = ExecuteInitialInstallation.Get(new(stage)).Run(runtime);
+            if (unhealthy)
+            {
+                Assert.True(result.IsFail);
+                Assert.NotNull(attemptId);
+                var recorded = Success(GetPublicationAttempt.Get(new(attemptId!)).Run(journal)).Attempt;
+                Assert.True(recorded.InterventionRequired);
+                Assert.True(recorded.StartupMayHaveOccurred);
+                Assert.False(recorded.RecoveryVerified);
+                Assert.False(recorded.Succeeded);
+                Assert.True(Directory.Exists(prepared.Workspace.Directory.Value));
+                Assert.All(lab.Targets, target =>
+                {
+                    Assert.Equal("Started", Query("list", "site", target.Binding.Application.SiteName, "/text:state"));
+                    Assert.True(File.Exists(Path.Combine(target.Destination.Value, "web.config")));
+                });
+                return;
+            }
             var installed = Success(result).Attempt;
             Assert.True(installed.Succeeded);
             Assert.Equal(installed, Success(GetPublicationAttempt.Get(new(installed.CurrentState.Id)).Run(journal)).Attempt);
@@ -286,9 +318,9 @@ public sealed class TaggedCompositionTests
                 try { Directory.Delete(root.Value, true); }
                 catch (IOException) when (attempt < 19) { Thread.Sleep(500); }
             }
+            Assert.Equal(existingSites, Query("list", "site", "/text:SITE.NAME"));
+            Assert.Equal(existingPools, Query("list", "apppool", "/text:APPPOOL.NAME"));
         }
-        Assert.Equal(existingSites, Query("list", "site", "/text:SITE.NAME"));
-        Assert.Equal(existingPools, Query("list", "apppool", "/text:APPPOOL.NAME"));
     }
 
     private static ResolvedPublicationTag Resolve(string root, string tag) =>

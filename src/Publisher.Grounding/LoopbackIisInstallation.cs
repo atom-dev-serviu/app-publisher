@@ -9,7 +9,7 @@ namespace Publisher.Grounding;
 // First grounded executor, deliberately limited to disposable dedicated root sites
 // with explicit local HTTP bindings. The production Hosting has no access to it.
 // General IIS/DNS/TLS and application configuration need a distinct verified boundary.
-internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registry, CancellationToken cancellation = default)
+internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry registry, CancellationToken cancellation = default, TimeSpan? healthTimeout = null)
 {
     private readonly Dictionary<ApplicationResourceReference, VerifiedArtifactMaterializer> materializers = new();
     private StagedInitialInstallation? accepted;
@@ -77,7 +77,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
         };
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
         var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < TimeSpan.FromSeconds(75))
+        while (timer.Elapsed < (healthTimeout ?? TimeSpan.FromSeconds(75)))
         {
             cancellation.ThrowIfCancellationRequested();
             try
@@ -164,6 +164,16 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
             !Query("list", "site", site, "/text:serverAutoStart").Equals("false", StringComparison.OrdinalIgnoreCase) ||
             !Query("list", "apppool", pool, "/text:autoStart").Equals("false", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Observed IIS path, binding or auto-start configuration differs from the accepted isolated target.");
+        // A dedicated root site must not share or nest inside another site's
+        // physical tree: that could expose copied content before our startup intent.
+        foreach (var other in IisEnvironmentInspector.Lines(Query("list", "vdir", "/text:VDIR.NAME")))
+        {
+            if (other.Equals(app, StringComparison.OrdinalIgnoreCase)) continue;
+            var otherPath = Environment.ExpandEnvironmentVariables(Query("list", "vdir", other, "/text:physicalPath"));
+            if (!Path.IsPathFullyQualified(otherPath) || otherPath.Contains('%') ||
+                VerifiedArtifactMaterializer.Overlaps(path, otherPath))
+                throw new IOException("Another IIS virtual directory overlaps or cannot be resolved.");
+        }
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(path);
         string expectedState = stopped ? "Stopped" : "Started";
         if (Query("list", "site", site, "/text:state") != expectedState ||
