@@ -12,7 +12,7 @@ dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publishe
 dotnet artifacts/publisher/app-publisher.dll --help
 ```
 
-The successful Windows verification job uploads a framework-dependent laboratory package, `app-publisher-windows-lab`, including the executable, its dependencies and a source/run/file-hash inventory. Download from the corresponding Actions run and extract the whole archive. This is an unsigned test artifact, not a release or deployment certificate. It is uploaded only after the Windows/IIS tests pass and retained for seven days.
+The successful Windows verification job uploads a self-contained Windows x64 single-file laboratory package, `app-publisher-windows-lab`, including app-publisher.exe and a source/run/file-hash inventory. The bundled .NET runtime uses JIT; the SDK remains required for target builds. Download from the corresponding Actions run and extract the whole archive. This is an unsigned test artifact, not a release or deployment certificate. It is uploaded only after the Windows/IIS tests pass and retained for seven days.
 
 Requires .NET 10 SDK and Git for source operations. All Publisher build dependencies resolve from NuGet.org; no organizational feed or credentials are required. Target builds may require separately provisioned NuGet access. The CI uses synthetic repositories and applications, never private sources or target credentials.
 
@@ -76,7 +76,7 @@ No manual source checkout or configured GitHub login is required. See [local lab
 
 ### Source convention (provisional)
 
-The Composition tag must be the latest eligible stable numeric tag (`vMAJOR.MINOR[.PATCH]`); an ambiguous or older selection fails. A participant may intentionally be on an earlier tag than its own latest. The explicit application-owning participant tag map is read from a versioned `publication-tags.json` at the Composition root:
+The Composition tag must be the latest eligible tag: `vMAJOR.MINOR.REVISION.PATCH` with optional `-CONTEXT.NUMBER`. Numeric segments and context numbers are nonnegative Int32 values without leading zeros. Legacy two/three-part stable tags remain accepted, with missing components zero for precedence; equivalent distinct latest spellings are ambiguous. At equal numeric core, stable supersedes contextual versions, numbers order within the same context, and preview < beta < rc is the provisional recognized sequence. Other distinct contexts at equal core are incomparable and an ambiguous latest selection fails. The newest numeric core wins regardless of context. No environment-specific release policy is introduced. A participant may intentionally be on an earlier tag than its own latest. The explicit application-owning participant tag map is read from a versioned `publication-tags.json` at the Composition root:
 
 ```json
 {

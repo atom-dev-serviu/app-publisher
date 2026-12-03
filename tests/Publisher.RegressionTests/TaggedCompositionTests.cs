@@ -34,10 +34,10 @@ public sealed class TaggedCompositionTests
             File.WriteAllText(Path.Combine(service, "src", "Service.Hosting.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk.Web\"/>");
             AddLink(service, "dependencies/shared", "example/shared", sharedCommit);
             var serviceCommit = Commit(service, "service");
-            Git(service, "tag", "v0.1");
+            Git(service, "tag", "v1.0.0.0-preview.1");
             File.WriteAllText(Path.Combine(service, "new.txt"), "newer version");
             Commit(service, "newer");
-            Git(service, "tag", "v0.2");
+            Git(service, "tag", "v1.0.0.0-preview.2");
 
             var root = CreateRepo(fixture.FullName, "composition");
             Directory.CreateDirectory(Path.Combine(root, "AppHost"));
@@ -54,15 +54,15 @@ public sealed class TaggedCompositionTests
                 """);
             AddLink(root, "services/service", "example/service", serviceCommit);
             var manifest = Path.Combine(root, "publication-tags.json");
-            File.WriteAllText(manifest, """{"participants":{"services/service":"v0.1"}}""");
+            File.WriteAllText(manifest, """{"participants":{"services/service":"v1.0.0.0-preview.1"}}""");
             Commit(root, "valid");
-            Git(root, "tag", "-a", "v0.1", "-m", "composition");
+            Git(root, "tag", "-a", "v1.0.0.0-preview.1", "-m", "composition");
             var map = new Dictionary<string, string> { ["example/composition"] = root, ["example/service"] = service, ["example/shared"] = shared };
-            var version = Resolve(root, "v0.1");
+            var version = Resolve(root, "v1.0.0.0-preview.1");
             var observation = TaggedCompositionInspector.InspectFixture(version, map);
             var accepted = Success(VersionedComposition.Transform(new(version, observation)));
             Assert.Equal(serviceCommit, Assert.Single(accepted.Participants).Source.Commit.Value);
-            Assert.Equal("v0.1", Assert.Single(accepted.Participants).Tag.Value);
+            Assert.Equal("v1.0.0.0-preview.1", Assert.Single(accepted.Participants).Tag.Value);
             Assert.Equal(2, accepted.Sources.Count());
             Assert.Contains(accepted.Sources, x => x.Path.Value == "services/service/dependencies/shared" && x.Commit.Value == sharedCommit);
             Assert.Single(accepted.Topology.Applications);
@@ -76,10 +76,10 @@ public sealed class TaggedCompositionTests
             Assert.Equal(accepted, plan.Composition);
             Assert.Equal("service-hosting", Assert.Single(plan.Targets).Application.Resource.Value);
 
-            File.WriteAllText(manifest, """{"participants":{"services/service":"v0.2"}}""");
+            File.WriteAllText(manifest, """{"participants":{"services/service":"v1.0.0.0-preview.2"}}""");
             Commit(root, "mismatch");
-            Git(root, "tag", "v0.2");
-            var mismatchedVersion = Resolve(root, "v0.2");
+            Git(root, "tag", "v1.0.0.0-preview.2");
+            var mismatchedVersion = Resolve(root, "v1.0.0.0-preview.2");
             var mismatched = TaggedCompositionInspector.InspectFixture(mismatchedVersion, map);
             Assert.True(VersionedComposition.Transform(new(mismatchedVersion, mismatched)).Match(Succ: _ => false, Fail: _ => true));
             Assert.ThrowsAny<Exception>(() => TaggedCompositionInspector.InspectFixture(version, map));
