@@ -14,7 +14,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | version resolve PROFILE TAG [--github-token-stdin]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin]]");
             return 0;
         }
 
@@ -88,6 +88,37 @@ public static class CommandLine
                     return ProfileName.Transform(new(key)).Match(
                         Succ: n => GetProfile.Get(new(n)).Run(algebra).Match(Succ: r => Print(r.Profile), Fail: e => Fail(e.ToString())),
                         Fail: e => Fail(e.ToString()));
+
+                var bindings = new FileBindingRegistry(root).CreateAlgebra(algebra);
+                if (args is ["profile", "bind", var profileName, var environment, var resource, var site, var virtualPath, var baseAddress])
+                {
+                    var binding = from p in ProfileName.Transform(new(profileName))
+                                  from env in DeploymentEnvironment.Transform(new(environment))
+                                  from r in ApplicationResourceReference.Transform(new(resource))
+                                  from iis in IisApplicationReference.Transform(new(site, virtualPath))
+                                  from address in ApplicationBaseAddress.Transform(new(baseAddress))
+                                  from accepted in DeploymentBinding.Transform(new(p, env, r, iis, address))
+                                  select accepted;
+                    return binding.Match(
+                        Succ: b => BindApplication.Get(new(b)).Run(bindings).Match(
+                            Succ: r => { output.WriteLine($"Bound {r.Binding.Resource.Value} to {r.Binding.Application.SiteName}{r.Binding.Application.VirtualPath} in {r.Binding.Environment.Value}."); return 0; },
+                            Fail: e => Fail(e.ToString())),
+                        Fail: e => Fail(e.ToString()));
+                }
+
+                if (args is ["profile", "bindings", var named, var envName])
+                {
+                    var request = from p in ProfileName.Transform(new(named))
+                                  from env in DeploymentEnvironment.Transform(new(envName))
+                                  select new ListBindings.Request(p, env);
+                    return request.Match(Succ: req => ListBindings.Get(req).Run(bindings).Match(
+                        Succ: r =>
+                        {
+                            foreach (var b in r.Bindings)
+                                output.WriteLine($"{b.Resource.Value}\t{b.Application.SiteName}\t{b.Application.VirtualPath}\t{b.Address.Value}");
+                            return 0;
+                        }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+                }
 
                 if (args is ["profile", "list"])
                     return ListProfiles.Get(new()).Run(algebra).Match(
