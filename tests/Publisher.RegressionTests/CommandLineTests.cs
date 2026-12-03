@@ -48,6 +48,22 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public void Differential_planning_is_visible_but_rejects_apply_and_credential_flags()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("synthetic-secret");
+        Assert.Equal(0, CommandLine.Run(["--help"], output, error));
+        Assert.Contains("plan-diff PROFILE TAG ENV", output.ToString());
+        output.GetStringBuilder().Clear();
+        Assert.Equal(2, CommandLine.Run(["plan-diff", "example", "v0.1", "Staging", "--apply"],
+            output, error, input: input));
+        Assert.Contains("No --apply", error.ToString());
+        Assert.Equal("synthetic-secret", input.ReadLine());
+        Assert.DoesNotContain("synthetic-secret", output.ToString() + error.ToString());
+    }
+
+    [Fact]
     public void Unknown_command_fails_without_claiming_publication()
     {
         using var output = new StringWriter();
