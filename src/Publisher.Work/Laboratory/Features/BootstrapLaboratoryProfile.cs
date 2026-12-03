@@ -32,7 +32,8 @@ public sealed class BootstrapLaboratoryProfile : Feature<BootstrapLaboratoryProf
             Some: _ => Error.New("Profile already exists. Laboratory bootstrap will not overwrite or adopt it."),
             None: () => Fin.Succ(unit))
         from bindings in alg.ListExisting(request.Plan.Profile.Name, DeploymentEnvironment.Staging)
-        from __ in bindings.IsEmpty ? Fin.Succ(unit) : Fin.Fail<Unit>(Error.New("Existing bindings conflict with a new laboratory profile."))
+        from productionBindings in alg.ListExisting(request.Plan.Profile.Name, DeploymentEnvironment.Production)
+        from __ in bindings.IsEmpty && productionBindings.IsEmpty ? Fin.Succ(unit) : Fin.Fail<Unit>(Error.New("Existing bindings conflict with a new laboratory profile."))
         // Grounding rechecks all names, ports, paths before making changes.
         from ___ in alg.ProvisionNewIisResources(request.Plan)
         from created in CreateProfile.Get(new(request.Plan.Profile)).RunIO(alg)

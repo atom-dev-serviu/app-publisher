@@ -16,6 +16,7 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [05A](05a-artifact-preparation.md) | All artifacts or failed preparation, SHA-256 evidence | [47035205226](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035205226) |
 | 05A integration | Real Git + .NET projects, success and failing second build | [47035429091](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035429091) |
 | [05B](05b-stage-revalidation.md) | Candidate/preparation consistency and re-observation | [47035613051](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47035613051) (check run for final result) |
+| [01C](01c-local-laboratory-bootstrap.md) | Optional creation of new local IIS resources and Staging bindings from an observed Composition | [CI with synthetic IIS fixture](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47036577854); no real Landing deployment |
 | 06 | Actual initial installation and startup | Pending |
 | 07 | Durable journal, cancellation, bounded recovery and installed-state evidence | Pending |
 | 08 | Actual Landing local laboratory | Pending |

@@ -40,6 +40,10 @@ try {
     }
 
     $manager = [Microsoft.Web.Administration.ServerManager]::new()
+    $redirection = $manager.GetRedirectionConfiguration().GetSection('configurationRedirection')
+    if ([bool]$redirection.Attributes['enabled'].Value) {
+        throw 'Shared IIS configuration is enabled. Local laboratory provisioning is not allowed.'
+    }
     $names = @{}
     $ports = @{}
     $listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port })
