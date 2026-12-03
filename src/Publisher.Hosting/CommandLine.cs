@@ -15,6 +15,7 @@ using Publisher.Work.Laboratory;
 using Publisher.Work.Laboratory.Features;
 using Publisher.Work.Prerequisites;
 using Publisher.Work.Prerequisites.Features;
+using Publisher.Work.Publications.Features;
 
 namespace Publisher.Hosting;
 
@@ -25,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | database check DATABASE --sql-connection-stdin | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] | publication status ATTEMPT_ID | database check DATABASE --sql-connection-stdin | plan PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--github-token-stdin] [--apply]]");
             return 0;
         }
 
@@ -39,6 +40,28 @@ public static class CommandLine
 
         int Fail(string message) { error.WriteLine(message); return 2; }
         int Print(Profile p) { output.WriteLine($"{p.Name.Value}\t{p.Repository.Value}\t{string.Join(",", p.Environments.Select(e => e.Value))}"); return 0; }
+        if (args is ["publication", "status", var rawId])
+        {
+            if (!Guid.TryParse(rawId, out var parsed)) return Fail("Invalid publication attempt identity.");
+            var journalRoot = profileDirectory is null
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "journal")
+                : Path.Combine(profileDirectory, "journal");
+            return PublicationAttemptId.Transform(new(parsed)).Match(Succ: id =>
+                GetPublicationAttempt.Get(new(id)).Run(new FilePublicationJournal(journalRoot).CreateAlgebra()).Match(
+                    Succ: r =>
+                    {
+                        var attempt = r.Attempt;
+                        var state = attempt.CurrentState;
+                        output.WriteLine($"Attempt: {state.Id.Value:D}; phase: {attempt.LastRecordedPhase}");
+                        output.WriteLine($"Profile: {state.Manifest.Bindings.Profile.Value}; environment: {state.Manifest.Bindings.Environment.Value}");
+                        foreach (var e in state.Events)
+                            output.WriteLine($"{e.ObservedAt:O}\t{e.Kind.Value}\t{e.Resource.Match(Some: resource => resource.Value, None: () => "-")}");
+                        if (!attempt.Succeeded && !attempt.RecoveryVerified)
+                            output.WriteLine("No completed installation or verified recovery is recorded. Inspect and reconcile before further effects.");
+                        return 0;
+                    }, Fail: _ => Fail("Publication journal missing or invalid; do not infer a clean installation.")),
+                Fail: e => Fail(e.ToString()));
+        }
         if (args is ["database", "check", var databaseName, "--sql-connection-stdin"])
         {
             return SqlDatabaseReference.Transform(new(databaseName)).Match(Succ: database =>

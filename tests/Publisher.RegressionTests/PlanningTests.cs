@@ -2,6 +2,9 @@ using System.Collections.Immutable;
 using LanguageExt;
 using Publisher.Spaces.Definitions;
 using Publisher.Spaces.Evidence;
+using Publisher.Grounding;
+using Publisher.Work.Publications.Features;
+using VSlices.Spaces;
 
 namespace Publisher.RegressionTests;
 
@@ -104,6 +107,113 @@ public sealed class PlanningTests
         Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, observation, artifacts.SetItem(0, changed))).Match(Succ: _ => false, Fail: _ => true));
         var low = observation with { Targets = observation.Targets.Select(t => t with { FreeBytes = 700 }).ToImmutableArray() };
         Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, low, artifacts)).Match(Succ: _ => false, Fail: _ => true));
+    }
+
+    private static StagedInitialInstallation JournalStage()
+    {
+        var c = Composition();
+        var bindings = Success(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, Bindings())));
+        var facts = Observe();
+        var plan = Success(InitialInstallationCandidate.Transform(new(c, bindings, facts)));
+        var workspace = Success(PreparationWorkspace.Transform(new(Version(), new SourceWorkspaceObservation(
+            Guid.NewGuid(), Path.GetFullPath(Path.Combine(Path.GetTempPath(), "journal-fixture")), CompositionEvidence()))));
+        var hash = new string('a', 64);
+        var artifacts = c.Topology.Applications.Select(a => new ArtifactObservation(a.Resource.Value,
+            Path.Combine(workspace.Directory.Value, "artifacts", a.Resource.Value), "Staging",
+            [new("web.config", hash, 10), new("Hosting.dll", hash, 10), new("Hosting.deps.json", hash, 10),
+                new("Hosting.runtimeconfig.json", hash, 10)])).ToImmutableArray();
+        var prepared = Success(PreparedComposition.Transform(new(workspace, DeploymentEnvironment.Staging,
+            workspace.Composition.Topology.Applications.Select(a => Success(PreparedApplication.Transform(new(workspace,
+                a, DeploymentEnvironment.Staging, artifacts.Single(f => f.Resource == a.Resource.Value))))).ToImmutableArray())));
+        return Success(StagedInitialInstallation.Transform(new(plan, prepared, facts, artifacts)));
+    }
+
+    [Fact]
+    public void Publication_journal_persists_complete_evidence_and_refuses_false_success_or_recovery_after_start_intent()
+    {
+        var directory = Directory.CreateTempSubdirectory("publisher-journal-");
+        try
+        {
+            var runtime = new FilePublicationJournal(directory.FullName).CreateAlgebra();
+            var opened = Success(OpenPublicationAttempt.Get(new(JournalStage())).Run(runtime)).Attempt;
+            var id = opened.CurrentState.Id;
+            var restarted = new FilePublicationJournal(directory.FullName).CreateAlgebra();
+            PublicationAttempt Read() => Success(GetPublicationAttempt.Get(new(id)).Run(restarted)).Attempt;
+            Assert.Equal(opened, Read());
+            Assert.Equal(opened.GetHashCode(), Read().GetHashCode());
+            Fin<RecordPublicationEvent.Response> Event(PublicationEventKind kind, string? resource = null) =>
+                RecordPublicationEvent.Get(new(id, kind, resource is null ? Option<ApplicationResourceReference>.None :
+                    LanguageExt.Prelude.Some(Success(ApplicationResourceReference.Transform(new(resource)))))).Run(restarted);
+            Assert.True(Event(PublicationEventKind.Succeeded).Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(Event(PublicationEventKind.StartRequested, "service-a").Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(Event(PublicationEventKind.CopyStarted, "product-b").Match(Succ: _ => false, Fail: _ => true));
+            foreach (var resource in new[] { "service-a", "product-b" })
+            {
+                Success(Event(PublicationEventKind.CopyStarted, resource));
+                Success(Event(PublicationEventKind.CopyVerified, resource));
+            }
+            var started = Success(Event(PublicationEventKind.StartRequested, "service-a")).Attempt;
+            Assert.True(started.StartupMayHaveOccurred);
+            Assert.Equal(started, Read());
+            Assert.True(Event(PublicationEventKind.FailedBeforeStartup).Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(Event(PublicationEventKind.CancelledBeforeStartup).Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(Event(PublicationEventKind.RecoveryStarted).Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(Event(PublicationEventKind.StartRequested, "product-b").Match(Succ: _ => false, Fail: _ => true));
+            Assert.True(Success(Event(PublicationEventKind.InterventionRequired)).Attempt.InterventionRequired);
+            Assert.True(Read().InterventionRequired);
+            Assert.True(Event(PublicationEventKind.RecoveryVerified).Match(Succ: _ => false, Fail: _ => true));
+            Assert.Empty(opened.CurrentState.Events); // source snapshot unchanged
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Publication_attempt_accepts_complete_sequence_or_verified_prestartup_recovery(bool recover)
+    {
+        var stage = JournalStage();
+        var manifest = Success(PublicationAttemptManifest.Transform(new(stage.Plan.Bindings, stage.Preparation)));
+        var id = Success(PublicationAttemptId.Transform(new(Guid.NewGuid())));
+        var now = DateTimeOffset.UtcNow;
+        var attempt = Success(PublicationAttempt.Transform(new(id, manifest, now, [])));
+        var original = attempt;
+        void Event(PublicationEventKind kind, string? resource = null)
+        {
+            var e = Success(PublicationEvent.Transform(new(kind, resource is null ? Option<ApplicationResourceReference>.None :
+                LanguageExt.Prelude.Some(Success(ApplicationResourceReference.Transform(new(resource)))), now)));
+            attempt = Success(attempt.Update(state => state with
+            {
+                Events = LanguageExt.Prelude.Seq<PublicationEvent>(state.Events.Append(e).ToArray())
+            }));
+        }
+        foreach (var resource in new[] { "service-a", "product-b" })
+        {
+            Event(PublicationEventKind.CopyStarted, resource);
+            Event(PublicationEventKind.CopyVerified, resource);
+        }
+        if (recover)
+        {
+            Event(PublicationEventKind.CancelledBeforeStartup);
+            Event(PublicationEventKind.RecoveryStarted);
+            Event(PublicationEventKind.RecoveryVerified);
+            Assert.True(attempt.RecoveryVerified);
+            Assert.False(attempt.StartupMayHaveOccurred);
+        }
+        else
+        {
+            foreach (var resource in new[] { "service-a", "product-b" })
+            {
+                Event(PublicationEventKind.StartRequested, resource);
+                Event(PublicationEventKind.HealthVerified, resource);
+            }
+            Event(PublicationEventKind.Succeeded);
+            Assert.True(attempt.Succeeded);
+        }
+        Assert.Empty(original.CurrentState.Events);
+        var other = Success(PublicationAttempt.Transform(new(Success(PublicationAttemptId.Transform(new(Guid.NewGuid()))), manifest, now, [])));
+        Assert.True(PublicationAttempt.Evolve(attempt.CurrentState, other.CurrentState).Match(Succ: _ => false, Fail: _ => true));
+        Assert.True(PublicationAttempt.Evolve(attempt.CurrentState, original.CurrentState).Match(Succ: _ => false, Fail: _ => true));
     }
 
     [Fact]
