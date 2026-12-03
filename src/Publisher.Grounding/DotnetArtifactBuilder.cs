@@ -33,7 +33,19 @@ public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry)
         Directory.CreateDirectory(directory);
         Run(w, a, "publish", Project(w, a), "-c", "Release", "--no-build", "--no-restore",
             "-p:EnvironmentName=" + e.Value, "-o", directory);
-        RequireConfined(checkout.Workspace.FullName, directory);
+        return ObserveDirectory(checkout.Workspace.FullName, directory, a.Resource.Value);
+    });
+
+    public IO<ImmutableArray<ArtifactObservation>> ObserveArtifacts(PreparedComposition preparation) => IO.lift(() =>
+    {
+        var checkout = registry.RequireOwned(preparation.Workspace);
+        return preparation.Applications.Select(a => ObserveDirectory(checkout.Workspace.FullName,
+            Path.Combine(checkout.Workspace.FullName, "artifacts", a.Application.Resource.Value), a.Application.Resource.Value)).ToImmutableArray();
+    });
+
+    private static ArtifactObservation ObserveDirectory(string root, string directory, string resource)
+    {
+        RequireConfined(root, directory);
         var files = ImmutableArray.CreateBuilder<ArtifactFileObservation>();
         void InspectDirectory(string parent)
         {
@@ -53,8 +65,8 @@ public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry)
         var environment = xml.Descendants("environmentVariable")
             .Where(x => (string?)x.Attribute("name") == "ASPNETCORE_ENVIRONMENT")
             .Select(x => (string?)x.Attribute("value")).SingleOrDefault() ?? "";
-        return new ArtifactObservation(a.Resource.Value, directory, environment, files.ToImmutable());
-    });
+        return new ArtifactObservation(resource, directory, environment, files.ToImmutable());
+    }
 
     private string Project(PreparationWorkspace workspace, CompositionApplication application)
     {

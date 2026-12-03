@@ -11,19 +11,22 @@ public sealed class PlanningTests
     private static readonly string B = new('b', 40);
     private static T Success<T>(Fin<T> result) => result.Match(Succ: v => v, Fail: e => throw new InvalidOperationException(e.ToString()));
     private static ProfileName Profile => Success(ProfileName.Transform(new("example")));
-    private static VersionedComposition Composition()
+    private static VerifiedCompositionObservation CompositionEvidence()
     {
-        var repository = Success(RepositoryReference.Transform(new("example/composition")));
-        var tag = Success(PublicationTag.Transform(new("v0.1")));
-        var version = Success(ResolvedPublicationTag.Transform(new(repository, tag, [new("v0.1", A, null)])));
         var topology = new AppHostObservation([
             new("service-a", "services/a/src/A.Hosting.csproj", "/readyz", [], []),
             new("product-b", "products/b/src/B.Hosting.csproj", "/healthz", ["service-a"], [])]);
         var observation = new VerifiedCompositionObservation(A, A, topology,
             [new("services/a", "example/a", A, A, true), new("products/b", "example/b", B, B, true)],
             [new("services/a", "v0.1", A, A), new("products/b", "v0.2", B, B)]);
-        return Success(VersionedComposition.Transform(new(version, observation)));
+        return observation;
     }
+
+    private static ResolvedPublicationTag Version() => Success(ResolvedPublicationTag.Transform(new(
+        Success(RepositoryReference.Transform(new("example/composition"))),
+        Success(PublicationTag.Transform(new("v0.1"))), [new("v0.1", A, null)])));
+
+    private static VersionedComposition Composition() => Success(VersionedComposition.Transform(new(Version(), CompositionEvidence())));
 
     private static DeploymentBinding Binding(string resource, string path, string url) =>
         Success(DeploymentBinding.Transform(new(Profile, DeploymentEnvironment.Staging,
@@ -56,6 +59,32 @@ public sealed class PlanningTests
         var plan = Success(InitialInstallationCandidate.Transform(new(c, bindings, Observe())));
         Assert.Equal(new[] { "service-a", "product-b" }, plan.Applications.Select(a => a.Application.Resource.Value).ToArray());
         Assert.Equal("http://localhost/a/readyz", plan.Applications.First().HealthAddress.AbsoluteUri);
+    }
+
+    [Fact]
+    public void Staged_installation_requires_unchanged_targets_artifacts_and_aggregate_capacity()
+    {
+        var c = Composition();
+        var bindings = Success(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, Bindings())));
+        var observation = Observe();
+        var plan = Success(InitialInstallationCandidate.Transform(new(c, bindings, observation)));
+        var workspace = Success(PreparationWorkspace.Transform(new(Version(), new SourceWorkspaceObservation(
+            Guid.NewGuid(), Path.GetFullPath(Path.Combine(Path.GetTempPath(), "fixture")), CompositionEvidence()))));
+        var digest = new string('a', 64);
+        var artifacts = c.Topology.Applications.Select(a => new ArtifactObservation(a.Resource.Value,
+            Path.Combine(workspace.Directory.Value, "artifacts", a.Resource.Value), "Staging",
+            [new("web.config", digest, 100), new("Hosting.dll", digest, 100),
+             new("Hosting.deps.json", digest, 100), new("Hosting.runtimeconfig.json", digest, 100)])).ToImmutableArray();
+        var prepared = Success(PreparedComposition.Transform(new(workspace, DeploymentEnvironment.Staging,
+            workspace.Composition.Topology.Applications.Select(a => Success(PreparedApplication.Transform(new(
+                workspace, a, DeploymentEnvironment.Staging, artifacts.Single(f => f.Resource == a.Resource.Value))))).ToImmutableArray())));
+        Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, observation, artifacts)).Match(Succ: _ => true, Fail: _ => false));
+        Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, Observe(b: @"C:\Apps\Moved"), artifacts)).Match(Succ: _ => false, Fail: _ => true));
+        Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, observation, artifacts.RemoveAt(0))).Match(Succ: _ => false, Fail: _ => true));
+        var changed = artifacts[0] with { Files = artifacts[0].Files.SetItem(0, artifacts[0].Files[0] with { Sha256 = new string('b', 64) }) };
+        Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, observation, artifacts.SetItem(0, changed))).Match(Succ: _ => false, Fail: _ => true));
+        var low = observation with { Targets = observation.Targets.Select(t => t with { FreeBytes = 700 }).ToImmutableArray() };
+        Assert.True(StagedInitialInstallation.Transform(new(plan, prepared, low, artifacts)).Match(Succ: _ => false, Fail: _ => true));
     }
 
     [Fact]
