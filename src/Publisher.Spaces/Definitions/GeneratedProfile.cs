@@ -74,8 +74,8 @@ public sealed record GeneratedProfile : DiscreteSpace<GeneratedProfile>, Transfo
                 from iis in IisApplicationReference.Transform(new(site, virtualPath))
                 from pool in IisApplicationPoolReference.Transform(new(poolName))
                 from address in ApplicationBaseAddress.Transform(new(url))
-                from binding in DeploymentBinding.Transform(new(profile.Name, environment, app.Resource, iis, address, physical, pool))
-                select binding;
+                from accepted in DeploymentBinding.Transform(new(profile.Name, environment, app.Resource, iis, address, physical, pool))
+                select accepted;
             binding.Match(Succ: b => { bindings.Add(b); return true; },
                 Fail: e => { errors.Add(app.Resource.Value + ": " + e); return false; });
         }
