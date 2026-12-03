@@ -20,7 +20,7 @@ public sealed class FileBindingRegistry(string root)
     internal static void Initialize(string directory, DeploymentEnvironment environment, IEnumerable<DeploymentBinding> bindings) =>
         WriteNew(PathFor(directory, environment), new StoredEnvironment(environment.Value, bindings.Select(ToStored).ToArray()), PublisherStorageJson.Default.Environment);
 
-    private static StoredBinding ToStored(DeploymentBinding b) =>
+    private static StoredEnvironmentBinding ToStored(DeploymentBinding b) =>
         new(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
             b.Address.Value, b.Destination.Value, b.Pool.Value);
 
@@ -70,7 +70,7 @@ public sealed class FileBindingRegistry(string root)
         return Require(EnvironmentConfiguration.Transform(new(profile, environment, bindings)));
     }
 
-    internal sealed record StoredEnvironment(string Environment, StoredBinding[] Applications);
-    internal sealed record StoredBinding(string Resource, string Site, string VirtualPath, string BaseAddress,
+    internal sealed record StoredEnvironment(string Environment, StoredEnvironmentBinding[] Applications);
+    internal sealed record StoredEnvironmentBinding(string Resource, string Site, string VirtualPath, string BaseAddress,
         string PhysicalPath, string ApplicationPool);
 }

@@ -135,7 +135,7 @@ public sealed class FilePublicationJournal(string root)
         var stored = new StoredManifest(manifest.Bindings.Profile.Value, manifest.Bindings.Environment.Value,
             source.Version.Repository.Value, source.Version.Tag.Value,
             new SourceWorkspaceObservation(preparation.Workspace.Id.Value, preparation.Workspace.Directory.Value, sourceObservation),
-            manifest.Bindings.Bindings.Select(b => new StoredBinding(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
+            manifest.Bindings.Bindings.Select(b => new StoredPublicationBinding(b.Resource.Value, b.Application.SiteName, b.Application.VirtualPath,
                 b.Address.Value, b.Destination.Value, b.Pool.Value)).ToImmutableArray(),
             preparation.Applications.Select(a => new ArtifactObservation(a.Application.Resource.Value, a.Directory.Value, a.Environment.Value,
                 a.Manifest.Files.Select(f => new ArtifactFileObservation(f.RelativePath, f.Sha256, f.Length)).ToImmutableArray())).ToImmutableArray(), manifest.IisStatusAbsolved, manifest.ConfigurationHandoffRequired);
@@ -170,7 +170,7 @@ public sealed class FilePublicationJournal(string root)
 
     internal sealed record StoredAttempt(int Format, Guid Id, DateTimeOffset OpenedAt, StoredManifest Manifest, ImmutableArray<StoredEvent> Events);
     internal sealed record StoredManifest(string Profile, string Environment, string Repository, string Tag,
-        SourceWorkspaceObservation Workspace, ImmutableArray<StoredBinding> Bindings, ImmutableArray<ArtifactObservation> Artifacts, bool IisStatusAbsolved = false, bool ConfigurationHandoffRequired = false);
-    internal sealed record StoredBinding(string Resource, string Site, string VirtualPath, string Address, string Destination, string Pool);
+        SourceWorkspaceObservation Workspace, ImmutableArray<StoredPublicationBinding> Bindings, ImmutableArray<ArtifactObservation> Artifacts, bool IisStatusAbsolved = false, bool ConfigurationHandoffRequired = false);
+    internal sealed record StoredPublicationBinding(string Resource, string Site, string VirtualPath, string Address, string Destination, string Pool);
     internal sealed record StoredEvent(string Kind, string? Resource, DateTimeOffset ObservedAt);
 }
