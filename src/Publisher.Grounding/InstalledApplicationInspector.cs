@@ -119,7 +119,7 @@ public sealed class InstalledApplicationInspector(Func<Uri, bool>? healthProbe =
 
     // No redirects, ambient cookies, proxy credentials or response-body reads.
     // The address is the explicit environment binding and the route is verified source.
-    private static bool ProbeHealth(Uri address)
+    internal static bool ProbeHealth(Uri address)
     {
         if (address.Scheme is not ("http" or "https")) return false;
         try
