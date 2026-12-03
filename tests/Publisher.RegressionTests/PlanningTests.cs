@@ -4,6 +4,7 @@ using Publisher.Spaces.Definitions;
 using Publisher.Spaces.Evidence;
 using Publisher.Grounding;
 using Publisher.Work.Publications.Features;
+using Publisher.Work.Publications;
 using VSlices.Spaces;
 
 namespace Publisher.RegressionTests;
@@ -209,6 +210,8 @@ public sealed class PlanningTests
                 Event(PublicationEventKind.StartRequested, resource);
                 Event(PublicationEventKind.HealthVerified, resource);
             }
+            Event(PublicationEventKind.WorkspaceCleanupStarted);
+            Event(PublicationEventKind.WorkspaceCleanupVerified);
             Event(PublicationEventKind.Succeeded);
             Assert.True(attempt.Succeeded);
         }
@@ -241,6 +244,95 @@ public sealed class PlanningTests
             Assert.Empty(next.CurrentState.Events);
         }
         finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("preflight")]
+    [InlineData("copy")]
+    [InlineData("start")]
+    [InlineData("health")]
+    [InlineData("cancel")]
+    [InlineData("recovery")]
+    [InlineData("journal")]
+    [InlineData("cleanup")]
+    public void Executor_journals_before_effects_and_preserves_uncertainty(string scenario)
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-execution-");
+        try
+        {
+            var journal = new FilePublicationJournal(Path.Combine(root.FullName, "journal")).CreateAlgebra();
+            PublicationAttemptId? id = null;
+            var writes = new PublicationJournalAlgebra(journal.NewId, journal.Now,
+                a => journal.TryCreate(a).Map(written => { if (written) id = a.CurrentState.Id; return written; }),
+                journal.Find,
+                (old, next) => scenario == "journal" && next.LastRecordedPhase == "CopyVerified"
+                    ? IO.lift(() => false) : journal.TryAdvance(old, next));
+            var effects = new List<string>();
+            string Phase() => Success(GetPublicationAttempt.Get(new(id!)).Run(journal)).Attempt.LastRecordedPhase;
+            IO<Unit> Effect(string name, string required, bool fail = false) => IO.lift(() =>
+            {
+                Assert.Equal(required, Phase());
+                effects.Add(name);
+                if (fail) throw new InvalidOperationException("synthetic secret should not appear");
+                return LanguageExt.Prelude.unit;
+            });
+            var stage = JournalStage();
+            var runtime = new InstallationExecutionAlgebra(writes,
+                _ => IO.lift(() =>
+                {
+                    effects.Add("preflight");
+                    if (scenario == "preflight") throw new InvalidOperationException("fixture preflight failed");
+                    return LanguageExt.Prelude.unit;
+                }),
+                (a, _) => Effect("copy:" + a.Application.Resource.Value, "CopyStarted", scenario is "copy" or "recovery"),
+                a => Effect("start:" + a.Application.Resource.Value, "StartRequested", scenario == "start"),
+                a => IO.lift(() =>
+                {
+                    Assert.Contains(Phase(), new[] { "StartRequested", "HealthVerified" });
+                    effects.Add("health:" + a.Application.Resource.Value);
+                    if (scenario == "health") throw new InvalidOperationException("synthetic secret should not appear");
+                    return LanguageExt.Prelude.unit;
+                }),
+                _ => Effect("recover", "RecoveryStarted", scenario == "recovery"),
+                _ => Effect("cleanup", "WorkspaceCleanupStarted", scenario == "cleanup"),
+                () => IO.lift(() => scenario == "cancel"));
+            var execution = ExecuteInitialInstallation.Get(new(stage));
+            Assert.Empty(effects);
+            var result = execution.Run(runtime);
+            if (scenario == "preflight")
+            {
+                Assert.True(result.IsFail);
+                Assert.Null(id);
+                Assert.Equal(new[] { "preflight" }, effects);
+                return;
+            }
+            var recorded = Success(GetPublicationAttempt.Get(new(id!)).Run(journal)).Attempt;
+            if (scenario == "success")
+            {
+                Assert.True(Success(result).Attempt.Succeeded);
+                Assert.Equal("Succeeded", recorded.LastRecordedPhase);
+                Assert.Equal(new[] { "preflight", "copy:service-a", "copy:product-b", "start:service-a", "health:service-a",
+                    "start:product-b", "health:product-b", "health:service-a", "health:product-b", "cleanup" }, effects);
+            }
+            else
+            {
+                Assert.True(result.IsFail);
+                Assert.DoesNotContain("synthetic secret", result.Match(Succ: _ => "", Fail: e => e.ToString()));
+                Assert.False(recorded.Succeeded);
+                if (scenario is "copy" or "cancel") Assert.True(recorded.RecoveryVerified);
+                else if (scenario == "journal")
+                {
+                    Assert.Equal("CopyStarted", recorded.LastRecordedPhase);
+                    Assert.Equal(new[] { "preflight", "copy:service-a" }, effects);
+                }
+                else Assert.True(recorded.InterventionRequired);
+                if (scenario is "start" or "health" or "cleanup") Assert.DoesNotContain("recover", effects);
+                if (scenario is "copy" or "cancel" or "recovery" or "journal")
+                    Assert.DoesNotContain(effects, e => e.StartsWith("start:", StringComparison.Ordinal));
+            }
+        }
+        finally { root.Delete(true); }
     }
 
     [Fact]

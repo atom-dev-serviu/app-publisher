@@ -66,7 +66,7 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
         var order = manifest.Bindings.Topology.StartupOrder.ToArray();
         int copied = 0, healthy = 0;
         bool copyPending = false, startPending = false, startupRequested = false;
-        bool failedBefore = false, recovering = false, terminal = false;
+        bool failedBefore = false, recovering = false, terminal = false, cleanupStarted = false, cleanupVerified = false;
         var previousTime = openedAt;
         foreach (var item in history)
         {
@@ -98,7 +98,11 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
             { startupRequested = true; startPending = true; }
             else if (kind == PublicationEventKind.HealthVerified && startPending && ResourceIs(healthy))
             { startPending = false; healthy++; }
-            else if (kind == PublicationEventKind.Succeeded && healthy == order.Length && !startPending)
+            else if (kind == PublicationEventKind.WorkspaceCleanupStarted && healthy == order.Length && !startPending && !cleanupStarted)
+                cleanupStarted = true;
+            else if (kind == PublicationEventKind.WorkspaceCleanupVerified && cleanupStarted && !cleanupVerified)
+                cleanupVerified = true;
+            else if (kind == PublicationEventKind.Succeeded && cleanupVerified)
                 terminal = true;
             else return Error.New("Publication event is not admissible in the recorded installation sequence.");
         }
