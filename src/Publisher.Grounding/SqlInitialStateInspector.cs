@@ -19,7 +19,12 @@ public sealed class SqlInitialStateInspector(string connection)
     internal static SqlInitialStateObservation InspectFixture(string connection, SqlDatabaseReference database) =>
         Inspect(connection, database, true);
 
-    private static SqlInitialStateObservation Inspect(string connection, SqlDatabaseReference database, bool fixture)
+    private static SqlInitialStateObservation Inspect(string connection, SqlDatabaseReference database, bool fixture) =>
+        ObserveConnection(connection, database, fixture).Observation;
+
+    internal sealed record ConnectionObservation(string ServerName, SqlInitialStateObservation Observation);
+
+    internal static ConnectionObservation ObserveConnection(string connection, SqlDatabaseReference database, bool fixture)
     {
         var settings = new SqlConnectionStringBuilder(connection);
         if (settings.InitialCatalog != database.Value || string.IsNullOrWhiteSpace(settings.DataSource) ||
@@ -50,11 +55,12 @@ public sealed class SqlInitialStateInspector(string connection)
                 CONVERT(bit, CASE WHEN USER_NAME() = 'dbo' THEN 1 ELSE 0 END),
                 (SELECT COUNT_BIG(*) FROM sys.objects WHERE is_ms_shipped = 0),
                 (SELECT COUNT_BIG(*) FROM sys.schemas WHERE schema_id BETWEEN 5 AND 16383),
-                (SELECT COUNT_BIG(*) FROM sys.types WHERE is_user_defined = 1);
+                (SELECT COUNT_BIG(*) FROM sys.types WHERE is_user_defined = 1),
+                CONVERT(nvarchar(256), SERVERPROPERTY('ServerName'));
             """;
         using var result = command.ExecuteReader(System.Data.CommandBehavior.SingleRow);
         if (!result.Read()) throw new InvalidOperationException("No database metadata was returned.");
-        return new SqlInitialStateObservation(result.GetString(0), result.GetInt32(1),
-            result.GetBoolean(2), result.GetBoolean(3), result.GetInt64(4), result.GetInt64(5), result.GetInt64(6));
+        return new ConnectionObservation(result.GetString(7), new SqlInitialStateObservation(result.GetString(0), result.GetInt32(1),
+            result.GetBoolean(2), result.GetBoolean(3), result.GetInt64(4), result.GetInt64(5), result.GetInt64(6)));
     }
 }

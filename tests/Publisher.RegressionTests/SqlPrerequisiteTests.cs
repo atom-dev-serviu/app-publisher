@@ -71,9 +71,27 @@ public sealed class SqlPrerequisiteTests
             settings.InitialCatalog = Database.Value;
             var observation = SqlInitialStateInspector.InspectFixture(settings.ConnectionString, Database);
             Assert.True(InitialSqlDatabase.Transform(new(Database, observation)).Match(Succ: _ => true, Fail: _ => false));
+            var runtime = new SqlConnectionStringBuilder(settings.ConnectionString);
+            var password = "Aa1!" + Guid.NewGuid().ToString("N");
+            Execute(admin, "CREATE LOGIN FixturePublisherRuntime WITH PASSWORD = '" + password + "'");
+            runtime.UserID = "FixturePublisherRuntime";
+            runtime.Password = password;
             using var database = new SqlConnection(settings.ConnectionString);
             database.Open();
+            Execute(database, "CREATE USER FixturePublisherRuntime FOR LOGIN FixturePublisherRuntime");
+            Assert.Equal(2, SharedInitialDatabaseInspector.Verify(settings.ConnectionString,
+                [runtime.ConnectionString, settings.ConnectionString], fixture: true));
+            var wrong = new SqlConnectionStringBuilder(runtime.ConnectionString) { InitialCatalog = "master" };
+            Assert.Throws<InvalidOperationException>(() => SharedInitialDatabaseInspector.Verify(settings.ConnectionString,
+                [wrong.ConnectionString], fixture: true));
+            var invalid = new SqlConnectionStringBuilder(runtime.ConnectionString) { Password = "not-the-password" };
+            var rejected = Assert.Throws<InvalidOperationException>(() => SharedInitialDatabaseInspector.Verify(settings.ConnectionString,
+                [invalid.ConnectionString], fixture: true));
+            Assert.DoesNotContain(password, rejected.ToString());
+            Assert.DoesNotContain("not-the-password", rejected.ToString());
             Execute(database, "CREATE TABLE dbo.Example (Id int NOT NULL)");
+            Assert.Throws<InvalidOperationException>(() => SharedInitialDatabaseInspector.Verify(settings.ConnectionString,
+                [runtime.ConnectionString], fixture: true));
             var occupied = SqlInitialStateInspector.InspectFixture(settings.ConnectionString, Database);
             Assert.True(occupied.UserObjects > 0);
             Assert.True(InitialSqlDatabase.Transform(new(Database, occupied)).Match(Succ: _ => false, Fail: _ => true));
@@ -81,6 +99,7 @@ public sealed class SqlPrerequisiteTests
         finally
         {
             Execute(admin, "DROP DATABASE FixtureInitial");
+            Execute(admin, "IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = 'FixturePublisherRuntime') DROP LOGIN FixturePublisherRuntime");
         }
     }
 }
