@@ -55,7 +55,9 @@ public sealed class FileDifferentialPublicationJournal(string root)
         // SAME lock as FilePublicationJournal.Create. A process cannot open a
         // first-cut attempt between our old-history read and admission.
         using var gate = Lock(Path.Combine(directory, ".open.lock"));
-        var old = new FilePublicationJournal(directory).CreateListingAlgebra().List().Run();
+        // We already hold the shared .open.lock; read initial snapshots directly.
+        // The ordinary initial-only listing deliberately refuses unresolved differential histories.
+        var old = new FilePublicationJournal(directory).ReadHistory();
         var differential = ReadHistory();
         _ = Require(DifferentialAttemptAdmission.Transform(new(attempt, old, differential)));
         return Write(attempt, overwrite: false);
