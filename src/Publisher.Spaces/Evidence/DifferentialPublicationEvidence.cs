@@ -7,7 +7,7 @@ namespace Publisher.Spaces.Evidence;
 // effective values must not be copied into Publisher's journal.
 public sealed record ObservedInstalledApplication(string Resource,
     ImmutableArray<ArtifactFileObservation> ManagedFiles,
-    bool OperationalConfigurationPresent, bool Healthy);
+    bool OperationalConfigurationPresent, bool Healthy, bool UnexpectedEntriesPresent = false);
 
 // Upgrade permission cannot be inferred from a higher tag or newer SHA.
 // A separate compatibility authority must explicitly supply these facts.
