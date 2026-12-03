@@ -64,6 +64,27 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public void Differential_preparation_is_advertised_but_never_accepts_apply_or_iis_absolution()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Assert.Equal(0, CommandLine.Run(["--help"], output, error));
+        Assert.Contains("prepare-diff PROFILE TAG ENV", output.ToString());
+        foreach (var flags in new[] { new[] { "--apply" }, new[] { "--absolve-iis-status" },
+            new[] { "--github-token-stdin", "--apply" }, new[] { "--github-token-stdin", "--github-token-stdin" } })
+        {
+            output.GetStringBuilder().Clear();
+            error.GetStringBuilder().Clear();
+            using var input = new StringReader("synthetic-secret");
+            Assert.Equal(2, CommandLine.Run(new[] { "prepare-diff", "example", "v0.1", "Staging" }
+                .Concat(flags).ToArray(), output, error, input: input));
+            Assert.Contains("no --apply", error.ToString());
+            Assert.Equal("synthetic-secret", input.ReadLine());
+            Assert.DoesNotContain("synthetic-secret", output.ToString() + error.ToString());
+        }
+    }
+
+    [Fact]
     public void Unknown_command_fails_without_claiming_publication()
     {
         using var output = new StringWriter();

@@ -105,3 +105,11 @@ El cambio del caso conductor fue solicitado explícitamente después de descubri
 Se agregó el [observador de instalación y su Feature](08b-read-only-installed-observation.md) en la rama del PR #2. Lee del journal existente únicamente la procedencia de intentos exitosos, observa archivos actualmente instalados, configuración sin leer valores efectivos y salud HTTP, y entrega evidencia a `DifferentialPublicationCandidate`. Se expone el comando `plan-diff` sin `--apply`.
 
 Las pruebas de filesystem usan rutas temporales y artefactos sintéticos (en Windows); la observación de IIS sigue usando evidencia ficticia en esas pruebas. El laboratorio previo de IIS real del Corte 01 no acredita aún una instalación diferencial completa. Para el estado de compilación y tests consultar el CI del PR.
+
+## 8. Incremento 08C — preparación selectiva
+
+La primera preparación diferencial ya se modela separadamente de `PreparedComposition` (que exige topología completa). El nuevo `DifferentialPreparationScope` selecciona solo los cambios admitidos y rechaza `Block` global y casos sin trabajo. `PrepareDifferentialComposition` adquiere la Composition nuevamente y no ejecuta ningún restore/build si sus commits/topología/versiones difieren del plan; prepara exclusivamente `account-management-hosting` en el primer caso.
+
+`StageDifferentialPreparation` vuelve a inspeccionar Composition, bindings, historial de intentos, IIS, integridad/salud instalada y hashes de artefactos, además de comprobar capacidad de disco observada para los seleccionados. La CLI expone **`prepare-diff`**, que deja únicamente artefactos nuevos en un workspace propio sin publicar a IIS. La ejecución permanece pendiente; la nueva configuración de navegación de Landing continúa siendo responsabilidad explícita del operador.
+
+[Detalle de 08C y alcance de las pruebas](08c-selective-differential-preparation.md).

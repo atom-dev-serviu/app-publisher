@@ -44,7 +44,7 @@ El ejemplo utiliza un nombre/tag ilustrativos; no certifica que exista ese perfi
 - Todos los accesos son lecturas puntuales y sujetas a concurrencia. Entre `plan-diff` y una futura ejecución pueden cambiar archivos, procesos, configuración o tags. **Una ejecución futura requiere nueva revalidación inmediata**, admisión/journal y control de exclusión.
 - Un HTTP 200 demuestra la respuesta observada en esa URL, no por sí solo que todos los contratos de negocio, SQL o la navegación Landing → Account Management estén satisfechos. Las migraciones y configuraciones efectivas son responsabilidad del operador.
 - Directorios no registrados, evidencias alteradas, vínculos o fallos de acceso nunca se convierten en `Conserve`. Un error de inspección puede abortar el plan en lugar de producir decisiones parciales.
-- No se implementaron `Update` real, planificación/preparación selectiva, reinstalación, recuperación diferencial, persistencia de un intento diferencial ni cambios al comando `publish`.
-- Próximo incremento: preparar *solo* el nuevo Product una vez revalidadas las cuatro instalaciones conservadas y documentada la responsabilidad de navegación/configuración operativa.
+- La **preparación selectiva** se realizó en el [incremento 08C](08c-selective-differential-preparation.md) mediante `prepare-diff`, con nueva adquisición de fuente y reobservación posterior al build; esto **no** significa instalación, ni capacidad de actualizar o migrar realmente.
+- Permanecen pendientes ejecución diferencial, recuperación, journal de intentos diferenciales, garantías de exclusión y certificación de navegación Landing → Account Management.
 
 Verificación automatizada: consultar el estado vigente del [PR #2](https://github.com/atom-dev-serviu/app-publisher/pull/2) y sus Actions; no se infiere éxito por la mera existencia del código.

@@ -38,6 +38,7 @@ The reports in each increment were recorded at the time of implementation; this 
 | Incremento | Evidencia | Límite |
 |---|---|---|
 | [08 — Landing → Account Management](08-account-management-differential-case.md) | Identidad operacional, decisión diferencial y pruebas de conservación de cuatro participantes compartidos | Modelo y regresiones sintéticas; no es instalación real |
+| [08C — preparación selectiva](08c-selective-differential-preparation.md) | Scope parcial, Feature de preparación + reobservación y `prepare-diff` | Source/build desde repositorios Git locales de fixture; sin despliegue en IIS/SQL. Ver CI PR #2 |
 | [08B — observación instalada](08b-read-only-installed-observation.md) | Inspección de archivos reales, presencia de configuración, salud HTTP y Feature `PlanDifferentialPublication` + CLI `plan-diff` | Solo lectura; sin preparación, ejecución ni journal diferencial. Consultar CI del PR #2 |
 
 ## Observed development issues and corrective actions
