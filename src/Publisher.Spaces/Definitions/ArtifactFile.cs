@@ -18,8 +18,7 @@ public sealed record ArtifactFile : DiscreteSpace<ArtifactFile>, Transformable<A
     public static Fin<ArtifactFile> Transform(Input input)
     {
         if (string.IsNullOrWhiteSpace(input.RelativePath) ||
-            input.RelativePath.Split('/').Any(p => string.IsNullOrWhiteSpace(p) || p is "." or ".." || p.EndsWith(' ') || p.EndsWith('.') ||
-                p.Any(c => char.IsControl(c) || c is '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|')) ||
+            input.RelativePath.Split('/').Any(p => !WindowsPathRules.IsSafeSegment(p)) ||
             input.Sha256 is not { Length: 64 } || !input.Sha256.All(char.IsAsciiHexDigit) || input.Length < 0)
             return Error.New("Invalid artifact file evidence.");
         return new ArtifactFile(input);

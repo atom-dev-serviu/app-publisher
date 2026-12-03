@@ -14,8 +14,7 @@ public sealed record WindowsInstallDirectory : DiscreteSpace<WindowsInstallDirec
     {
         var value = input.Value?.Replace('/', '\\').TrimEnd('\\');
         if (value is null || value.Length < 4 || !char.IsAsciiLetter(value[0]) || value[1] != ':' || value[2] != '\\' ||
-            value[3..].Split('\\').Any(p => string.IsNullOrWhiteSpace(p) || p is "." or ".." ||
-                p.EndsWith('.') || p.EndsWith(' ') || p.Any(c => char.IsControl(c) || c is ':' or '*' or '?' or '"' or '<' or '>' or '|' or '%')))
+            value[3..].Split('\\').Any(p => !WindowsPathRules.IsSafeSegment(p)))
             return Error.New("Expected a non-root, canonical local Windows installation directory.");
         return new WindowsInstallDirectory(value);
     }

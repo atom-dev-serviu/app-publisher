@@ -21,6 +21,15 @@ public sealed record ArtifactManifest : DiscreteSpace<ArtifactManifest>, Transfo
         if (errors.Count != 0) return Error.New(string.Join(Environment.NewLine, errors));
         var paths = files.Select(x => x.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (paths.Count != files.Count) return Error.New("Artifact paths collide on Windows.");
+        foreach (var file in files)
+        {
+            var parent = file.RelativePath;
+            while (parent.LastIndexOf('/') is var slash && slash >= 0)
+            {
+                parent = parent[..slash];
+                if (paths.Contains(parent)) return Error.New("Artifact file collides with a directory path.");
+            }
+        }
         if (!files.Any(x => x.RelativePath.Equals("web.config", StringComparison.OrdinalIgnoreCase) && x.Length > 0))
             return Error.New("IIS publish artifact requires a nonempty root web.config.");
         const string suffix = ".runtimeconfig.json";

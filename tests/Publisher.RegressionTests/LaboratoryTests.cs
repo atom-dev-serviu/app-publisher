@@ -57,9 +57,7 @@ public sealed class LaboratoryTests
         Assert.True(LaboratoryPort.Transform(new(80)).Match(Succ: _ => false, Fail: _ => true));
         Assert.True(LaboratoryProfilePlan.Transform(new(Profile, Composition, Root,
             Success(LaboratoryPort.Transform(new(65535))))).Match(Succ: _ => false, Fail: _ => true));
-        var reserved = Success(WindowsInstallDirectory.Transform(new(@"C:\inetpub\NUL")));
-        Assert.True(LaboratoryProfilePlan.Transform(new(Profile, Composition, reserved,
-            Success(LaboratoryPort.Transform(new(5100))))).Match(Succ: _ => false, Fail: _ => true));
+        Assert.True(WindowsInstallDirectory.Transform(new(@"C:\inetpub\NUL")).IsFail);
     }
 
     [Fact]

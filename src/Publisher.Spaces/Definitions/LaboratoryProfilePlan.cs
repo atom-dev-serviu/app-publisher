@@ -36,7 +36,7 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
             return Error.New("Laboratory bootstrap requires a Staging-only profile.");
         if (input.Profile.Repository != input.Composition.Version.Repository)
             return Error.New("Laboratory profile and verified source refer to different repositories.");
-        if (input.Root.Value[3..].Split('\\').Any(p => p.Any(c => c is '~' or '[' or ']' or '`') || IsDeviceName(p)))
+        if (input.Root.Value[3..].Split('\\').Any(p => p.Any(c => c is '[' or ']' or '`')))
             return Error.New("Laboratory root must not use Windows device names, short-path aliases or wildcard syntax.");
         if ((long)input.FirstPort.Value + input.Composition.Topology.Applications.Count() - 1 > 65535)
             return Error.New("The consecutive laboratory ports exceed 65535.");
@@ -72,11 +72,4 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
                 new LaboratoryProfilePlan(input, LanguageExt.Prelude.Seq<PlannedApplication>(targets.ToArray()), bindings));
     }
 
-    private static bool IsDeviceName(string segment)
-    {
-        var name = segment.Split('.')[0].ToUpperInvariant();
-        return name is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
-            (name.Length == 4 && (name.StartsWith("COM", StringComparison.Ordinal) || name.StartsWith("LPT", StringComparison.Ordinal)) &&
-             (name[3] is >= '0' and <= '9' or '¹' or '²' or '³'));
-    }
 }
