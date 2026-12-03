@@ -256,6 +256,9 @@ public sealed class PlanningTests
     [InlineData("recovery")]
     [InlineData("journal")]
     [InlineData("cleanup")]
+    [InlineData("late-health")]
+    [InlineData("cancel-after-start")]
+    [InlineData("journal-before-copy")]
     public void Executor_journals_before_effects_and_preserves_uncertainty(string scenario)
     {
         var root = Directory.CreateTempSubdirectory("publisher-execution-");
@@ -266,7 +269,8 @@ public sealed class PlanningTests
             var writes = new PublicationJournalAlgebra(journal.NewId, journal.Now,
                 a => journal.TryCreate(a).Map(written => { if (written) id = a.CurrentState.Id; return written; }),
                 journal.Find,
-                (old, next) => scenario == "journal" && next.LastRecordedPhase == "CopyVerified"
+                (old, next) => (scenario == "journal" && next.LastRecordedPhase == "CopyVerified") ||
+                    (scenario == "journal-before-copy" && next.LastRecordedPhase == "CopyStarted")
                     ? IO.lift(() => false) : journal.TryAdvance(old, next));
             var effects = new List<string>();
             string Phase() => Success(GetPublicationAttempt.Get(new(id!)).Run(journal)).Attempt.LastRecordedPhase;
@@ -291,12 +295,12 @@ public sealed class PlanningTests
                 {
                     Assert.Contains(Phase(), new[] { "StartRequested", "HealthVerified" });
                     effects.Add("health:" + a.Application.Resource.Value);
-                    if (scenario == "health") throw new InvalidOperationException("synthetic secret should not appear");
+                    if (scenario == "health" || (scenario == "late-health" && effects.Count(e => e.StartsWith("health:")) == 3)) throw new InvalidOperationException("synthetic secret should not appear");
                     return LanguageExt.Prelude.unit;
                 }),
                 _ => Effect("recover", "RecoveryStarted", scenario == "recovery"),
                 _ => Effect("cleanup", "WorkspaceCleanupStarted", scenario == "cleanup"),
-                () => IO.lift(() => scenario == "cancel"));
+                () => IO.lift(() => scenario == "cancel" || (scenario == "cancel-after-start" && effects.Any(e => e.StartsWith("start:")))));
             var execution = ExecuteInitialInstallation.Get(new(stage));
             Assert.Empty(effects);
             var result = execution.Run(runtime);
@@ -321,14 +325,19 @@ public sealed class PlanningTests
                 Assert.DoesNotContain("synthetic secret", result.Match(Succ: _ => "", Fail: e => e.ToString()));
                 Assert.False(recorded.Succeeded);
                 if (scenario is "copy" or "cancel") Assert.True(recorded.RecoveryVerified);
+                else if (scenario == "journal-before-copy")
+                {
+                    Assert.Equal("Opened", recorded.LastRecordedPhase);
+                    Assert.Equal(new[] { "preflight" }, effects);
+                }
                 else if (scenario == "journal")
                 {
                     Assert.Equal("CopyStarted", recorded.LastRecordedPhase);
                     Assert.Equal(new[] { "preflight", "copy:service-a" }, effects);
                 }
                 else Assert.True(recorded.InterventionRequired);
-                if (scenario is "start" or "health" or "cleanup") Assert.DoesNotContain("recover", effects);
-                if (scenario is "copy" or "cancel" or "recovery" or "journal")
+                if (scenario is "start" or "health" or "cleanup" or "late-health" or "cancel-after-start") Assert.DoesNotContain("recover", effects);
+                if (scenario is "copy" or "cancel" or "recovery" or "journal" or "journal-before-copy")
                     Assert.DoesNotContain(effects, e => e.StartsWith("start:", StringComparison.Ordinal));
             }
         }

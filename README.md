@@ -63,7 +63,7 @@ Old flat profile registrations are rejected instead of silently trusting observe
 
 ### Read-only prerequisites and journal
 
-See [host and SQL diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). The SQL catalog observation is independent of application settings and must not be mistaken for proof that the intended applications connect to that database. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. No real install command yet; the journal does not perform any IIS/SQL effects.
+See [host and SQL diagnostics](docs/development/increments/04b-host-and-sql-prerequisites.md). The SQL catalog observation is independent of application settings and must not be mistaken for proof that the intended applications connect to that database. The [publication attempt journal](docs/development/increments/07a-publication-journal.md) preserves staged evidence and enforces event continuity. No real install command yet. Work now coordinates journaled installation effects, with a restricted [disposable IIS execution adapter](docs/development/increments/06a-installation-execution.md). This adapter is not exposed by the production CLI and does not configure application secrets or SQL.
 
 ### Prepare a local IIS laboratory
 
@@ -99,4 +99,4 @@ The CLI is a Hosting realization, not a separate domain or project. Spaces, Work
 
 ## Remaining first-cut work
 
-Actual installation against prepared IIS, integrated prerequisite evidence (external configuration/SSO and binding the SQL check to actual application settings, per-artifact runtime compatibility and final permissions), connecting the durable journal to actual installation effects, bounded recovery/cancellation, health verification of the real Landing composition and installed-state evidence. The laboratory is local to the operator; CI results do not establish that it is configured, that migrations are reversible or that Landing is operational.
+General operational installation against prepared IIS (the initial fixture-only execution is implemented), integrated prerequisite evidence (external configuration/SSO and binding the SQL check to actual application settings, per-artifact runtime compatibility and final permissions), binding operational execution to verified configuration and target identity, crash reconciliation and production-safe bounded recovery/cancellation, health verification of the real Landing composition and installed-state evidence. The laboratory is local to the operator; CI results do not establish that it is configured, that migrations are reversible or that Landing is operational.

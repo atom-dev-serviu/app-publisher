@@ -20,9 +20,9 @@ This is an implementation checkpoint, not a revision of the historical approved 
 | [01D](01d-authorized-environment-profiles.md) | Nonempty explicit environment selection, per-environment files and authorized physical targets | [Verification](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47040640864); see run result |
 | [01E](01e-profile-generation.md) | Generalized per-environment defaults/overrides and atomic create-only profile generation | [Verified Windows/Linux and IIS fixture](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47061397816) |
 | [04B](04b-host-and-sql-prerequisites.md) | Independent read-only host and SQL observations | [Verification after DB_ID type correction](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062252676); see current result |
-| [07A](07a-publication-journal.md) | Persistent attempt manifest, append-only semantic transitions and first-cut admission | CI pending at this checkpoint |
-| 06 | Actual initial installation and startup | Pending |
-| 07 | Journal foundation implemented; actual execution integration, cancellation, bounded recovery and installed-state observation | In progress |
+| [07A](07a-publication-journal.md) | Persistent attempt manifest, append-only semantic transitions and first-cut admission | [Verified Windows/Linux, real IIS and SQL](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47062587603) |
+| [06A](06a-installation-execution.md) | Journaled execution, exact copy/verification, bounded pre-start recovery, isolated loopback startup and real HTTP checks | [Disposable integration verification](https://github.com/atom-dev-serviu/app-publisher/actions/runs/47066787263); check result; production Hosting not connected |
+| 07 | Journal integrated in execution Feature; cooperative cancellation and pre-start recovery realized; actual configuration and crash reconciliation remain | In progress |
 | 08 | Actual Landing local laboratory | Pending |
 
 The reports in each increment were recorded at the time of implementation; this index points to subsequent verification. No test result is inferred merely from the presence of a test.

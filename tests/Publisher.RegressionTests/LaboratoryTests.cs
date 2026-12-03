@@ -10,6 +10,7 @@ using Publisher.Work.Profiles;
 
 namespace Publisher.RegressionTests;
 
+[Collection("Disposable IIS fixtures")]
 public sealed class LaboratoryTests
 {
     private static T Success<T>(Fin<T> result) => result.Match(Succ: v => v, Fail: e => throw new InvalidOperationException(e.ToString()));

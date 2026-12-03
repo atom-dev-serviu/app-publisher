@@ -33,6 +33,15 @@ public sealed class PreparationWorkspaceRegistry
         return checkout;
     }
 
+    // Remove only the workspace identified by the accepted evidence, not all
+    // other preparations that happen to belong to this runtime.
+    internal void DeleteOwnedWorkspace(PreparationWorkspace workspace)
+    {
+        var checkout = RequireOwned(workspace);
+        OwnedWorkspace.Delete(checkout.Workspace);
+        owned.Remove(workspace.Id.Value);
+    }
+
     // Explicit cleanup of only the workspaces created by this instance.
     public void DeleteOwnedWorkspaces()
     {

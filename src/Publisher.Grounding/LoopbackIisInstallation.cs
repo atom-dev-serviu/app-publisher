@@ -87,6 +87,8 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
                 if (response.StatusCode == HttpStatusCode.OK)
                 {
                     RequireSite(target, stopped: false);
+                    if (IisEnvironmentInspector.Run(AppCmd, ["list", "wp", "/apppool.name:" + target.Pool.Value, "/text:WP.NAME"]).Trim() == "")
+                        throw new InvalidOperationException("Health response has no observed worker in the authorized pool.");
                     return LanguageExt.Prelude.unit;
                 }
             }
@@ -125,7 +127,7 @@ internal sealed class LoopbackIisInstallation(PreparationWorkspaceRegistry regis
     {
         if (accepted?.Preparation.Workspace != workspace) throw new InvalidOperationException("Cleanup workspace is not the accepted one.");
         _ = registry.RequireOwned(workspace);
-        registry.DeleteOwnedWorkspaces();
+        registry.DeleteOwnedWorkspace(workspace);
         if (Directory.Exists(workspace.Directory.Value)) throw new IOException("Owned workspace cleanup was not verified.");
         return LanguageExt.Prelude.unit;
     });

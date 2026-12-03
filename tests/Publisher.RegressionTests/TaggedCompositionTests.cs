@@ -13,6 +13,7 @@ using Publisher.Spaces.Definitions;
 
 namespace Publisher.RegressionTests;
 
+[Collection("Disposable IIS fixtures")]
 public sealed class TaggedCompositionTests
 {
     private static T Success<T>(Fin<T> result) => result.Match(Succ: v => v, Fail: e => throw new InvalidOperationException(e.ToString()));

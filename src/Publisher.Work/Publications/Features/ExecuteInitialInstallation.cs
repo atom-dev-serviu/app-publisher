@@ -102,12 +102,13 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
         {
             // Never publish raw process, HTTP, source or SQL errors.
             bool cancelled = error is OperationCanceledException;
+            string lastPhase = attempt.LastRecordedPhase;
             try
             {
                 if (startupMayHaveOccurred)
                 {
                     Record(PublicationEventKind.InterventionRequired, Option<ApplicationResourceReference>.None);
-                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after startup intent; explicit intervention required. No automatic recovery.");
+                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after startup intent (last phase: {lastPhase}); explicit intervention required. No automatic recovery.");
                 }
                 Record(cancelled ? PublicationEventKind.CancelledBeforeStartup : PublicationEventKind.FailedBeforeStartup,
                     Option<ApplicationResourceReference>.None);
@@ -119,7 +120,7 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
                     return Error.New($"Publication {id.Value:D}: pre-start recovery could not be verified; explicit intervention required.");
                 }
                 Record(PublicationEventKind.RecoveryVerified, Option<ApplicationResourceReference>.None);
-                return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} before startup; bounded recovery verified. Publication did not succeed.");
+                return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} before startup (last phase: {lastPhase}); bounded recovery verified. Publication did not succeed.");
             }
             catch (JournalFailure)
             {
