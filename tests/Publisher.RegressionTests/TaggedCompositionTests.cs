@@ -63,7 +63,7 @@ public sealed class TaggedCompositionTests
             Assert.Equal(2, accepted.Sources.Count());
             Assert.Contains(accepted.Sources, x => x.Path.Value == "services/service/dependencies/shared" && x.Commit.Value == sharedCommit);
             Assert.Single(accepted.Topology.Applications);
-            var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("fixture"))), version.Repository)));
+            var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("fixture"))), version.Repository, [DeploymentEnvironment.Staging])));
             var source = new LaboratoryPlanningAlgebra(new SourceDiscoveryAlgebra(
                 _ => IO.lift(() => GitTagReader.ReadLocalRepository(root)),
                 resolved => IO.lift(() => TaggedCompositionInspector.InspectFixture(resolved, map))));
@@ -151,7 +151,7 @@ public sealed class TaggedCompositionTests
             var builder = new DotnetArtifactBuilder(registry);
             var nameValue = Success(ProfileName.Transform(new("example")));
             var repo = Success(RepositoryReference.Transform(new("example/composition")));
-            var profile = Success(Profile.Transform(new(nameValue, repo)));
+            var profile = Success(Profile.Transform(new(nameValue, repo, [DeploymentEnvironment.Staging])));
             var profiles = new ProfileAlgebra(_ => IO.lift(() => false),
                 _ => IO.lift(() => LanguageExt.Prelude.Some(profile)),
                 () => IO.lift(() => ImmutableArray.Create(profile)));

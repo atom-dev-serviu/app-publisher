@@ -36,15 +36,25 @@ public sealed class BindingTests
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
             int Run(params string[] args) => CommandLine.Run(args, stdout, stderr, root);
-            Assert.Equal(2, Run("profile", "bind", "landing", "Staging", "identity", "Example", "/identity", "http://localhost/identity"));
-            Assert.Equal(0, Run("profile", "create", "landing", "example/landing"));
-            Assert.Equal(0, Run("profile", "bind", "landing", "Staging", "identity", "Example", "/identity", "http://localhost/identity"));
-            Assert.Equal(2, Run("profile", "bind", "landing", "Staging", "identity", "Other", "/", "http://localhost/other"));
-            Assert.Equal(0, Run("profile", "bind", "landing", "Production", "identity", "Production Site", "/identity", "https://example.invalid/identity"));
+            Assert.Equal(2, Run("profile", "bind", "landing", "Staging", "identity", "Example", "/identity", "http://localhost/identity", @"C:\Apps\Staging\Identity", "StagePool"));
+            Assert.Equal(0, Run("profile", "create", "landing", "example/landing", "Staging", "Production"));
+            Assert.Equal(0, Run("profile", "bind", "landing", "Staging", "identity", "Example", "/identity", "http://localhost/identity", @"C:\Apps\Staging\Identity", "StagePool"));
+            Assert.Equal(2, Run("profile", "bind", "landing", "Staging", "identity", "Other", "/", "http://localhost/other", @"C:\Apps\Staging\Other", "OtherPool"));
+            Assert.Equal(0, Run("profile", "bind", "landing", "Production", "identity", "Production Site", "/identity", "https://example.invalid/identity", @"D:\Apps\Production\Identity", "ProdPool"));
             stdout.GetStringBuilder().Clear();
             Assert.Equal(0, Run("profile", "bindings", "landing", "Staging"));
             Assert.Contains("identity\tExample\t/identity\thttp://localhost/identity/", stdout.ToString());
+            Assert.Contains(@"C:\Apps\Staging\Identity", stdout.ToString());
+            Assert.Contains("StagePool", stdout.ToString());
             Assert.DoesNotContain("Production Site", stdout.ToString());
+            Assert.DoesNotContain("ProdPool", stdout.ToString());
+            var directory = Path.Combine(root, "profile-landing");
+            Assert.True(File.Exists(Path.Combine(directory, "staging.json")));
+            Assert.True(File.Exists(Path.Combine(directory, "production.json")));
+            Assert.Contains("StagePool", File.ReadAllText(Path.Combine(directory, "staging.json")));
+            Assert.Contains("ProdPool", File.ReadAllText(Path.Combine(directory, "production.json")));
+            Assert.Equal(2, Run("profile", "bind", "landing", "Staging", "extra", "Other", "/", "http://localhost/extra",
+                @"C:\Apps\Staging\Identity\Child", "ExtraPool"));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

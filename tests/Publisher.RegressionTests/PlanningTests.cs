@@ -32,7 +32,9 @@ public sealed class PlanningTests
         Success(DeploymentBinding.Transform(new(Profile, DeploymentEnvironment.Staging,
             Success(ApplicationResourceReference.Transform(new(resource))),
             Success(IisApplicationReference.Transform(new("Example", path))),
-            Success(ApplicationBaseAddress.Transform(new(url))))));
+            Success(ApplicationBaseAddress.Transform(new(url))),
+            Success(WindowsInstallDirectory.Transform(new(resource == "service-a" ? @"C:\Apps\A" : resource == "product-b" ? @"C:\Apps\B" : @"C:\Apps\Extra"))),
+            Success(IisApplicationPoolReference.Transform(new(resource == "service-a" ? "PoolA" : resource == "product-b" ? "PoolB" : "PoolExtra"))))));
 
     private static ImmutableArray<DeploymentBinding> Bindings() =>
         [Binding("service-a", "/a", "http://localhost/a"), Binding("product-b", "/b", "http://localhost/b")];
@@ -95,6 +97,21 @@ public sealed class PlanningTests
         foreach (var bad in new[] { bindings.RemoveAt(0), bindings.Add(Binding("extra", "/extra", "http://localhost/extra")) })
             Assert.True(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, bad))
                 .Match(Succ: _ => false, Fail: _ => true));
+    }
+
+    [Fact]
+    public void Authorized_destinations_cannot_be_replaced_by_observed_iis_configuration()
+    {
+        var c = Composition();
+        var bindings = Success(DeploymentBindingSet.Transform(new(Profile, DeploymentEnvironment.Staging, c.Topology, Bindings())));
+        Assert.True(InitialInstallationCandidate.Transform(new(c, bindings, Observe(a: @"c:\apps\a")))
+            .Match(Succ: _ => true, Fail: _ => false));
+        Assert.True(InitialInstallationCandidate.Transform(new(c, bindings, Observe(a: @"D:\Other\Empty")))
+            .Match(Succ: _ => false, Fail: e => e.ToString().Contains("authorized profile")));
+        var observation = Observe();
+        var changed = observation with { Targets = observation.Targets.SetItem(0, observation.Targets[0] with { ApplicationPool = "UnapprovedPool" }) };
+        Assert.True(InitialInstallationCandidate.Transform(new(c, bindings, changed))
+            .Match(Succ: _ => false, Fail: e => e.ToString().Contains("authorized profile")));
     }
 
     [Fact]

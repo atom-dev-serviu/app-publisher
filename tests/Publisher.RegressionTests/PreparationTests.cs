@@ -33,7 +33,7 @@ public sealed class PreparationTests
     {
         var name = Success(ProfileName.Transform(new("example")));
         var repository = Success(RepositoryReference.Transform(new("example/composition")));
-        var profile = Success(Profile.Transform(new(name, repository)));
+        var profile = Success(Profile.Transform(new(name, repository, [DeploymentEnvironment.Staging])));
         var tag = Success(PublicationTag.Transform(new("v0.1")));
         var path = Path.Combine(Path.GetTempPath(), "publisher-synthetic-" + Guid.NewGuid().ToString("N"));
         var observation = new VerifiedCompositionObservation(Sha, Sha,

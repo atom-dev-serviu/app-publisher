@@ -14,7 +14,7 @@ public sealed class LaboratoryTests
 {
     private static T Success<T>(Fin<T> result) => result.Match(Succ: v => v, Fail: e => throw new InvalidOperationException(e.ToString()));
     private static Profile Profile => Success(Profile.Transform(new(Success(ProfileName.Transform(new("demo"))),
-        Success(RepositoryReference.Transform(new("example/composition"))))));
+        Success(RepositoryReference.Transform(new("example/composition"))), [DeploymentEnvironment.Staging])));
     private static AppHostObservation Observation => new([
         new("product-b", "products/b/B.Hosting.csproj", "/healthz", ["service-a"], []),
         new("service-a", "services/a/A.Hosting.csproj", "/readyz", [], [])]);
@@ -43,6 +43,8 @@ public sealed class LaboratoryTests
         Assert.All(plan.Targets, t =>
         {
             Assert.Equal(DeploymentEnvironment.Staging, t.Binding.Environment);
+            Assert.Equal(t.Destination, t.Binding.Destination);
+            Assert.Equal(t.Pool, t.Binding.Pool);
             Assert.Equal(t.Binding.Application.SiteName, t.Pool.Value);
         });
         Assert.Equal(plan, Plan);
@@ -80,7 +82,7 @@ public sealed class LaboratoryTests
     [Fact]
     public void Wrong_repository_cannot_generate_a_profile()
     {
-        var other = Success(Profile.Transform(new(Profile.Name, Success(RepositoryReference.Transform(new("example/other"))))));
+        var other = Success(Profile.Transform(new(Profile.Name, Success(RepositoryReference.Transform(new("example/other"))), [DeploymentEnvironment.Staging])));
         Assert.True(LaboratoryProfilePlan.Transform(new(other, Composition, Root, Success(LaboratoryPort.Transform(new(5100)))))
             .Match(Succ: _ => false, Fail: _ => true));
     }
@@ -105,8 +107,8 @@ public sealed class LaboratoryTests
         Assert.True(OperatingSystem.IsWindows());
         Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-lab-" + suffix))), Profile.Repository)));
-        var conflicting = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-conflict-" + suffix))), Profile.Repository)));
+        var profile = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-lab-" + suffix))), Profile.Repository, [DeploymentEnvironment.Staging])));
+        var conflicting = Success(Profile.Transform(new(Success(ProfileName.Transform(new("ci-conflict-" + suffix))), Profile.Repository, [DeploymentEnvironment.Staging])));
         var root = Success(WindowsInstallDirectory.Transform(new(Path.Combine(
             Environment.GetEnvironmentVariable("SystemDrive") + @"\", "inetpub", "applab-" + suffix))));
         var otherRoot = Success(WindowsInstallDirectory.Transform(new(root.Value + "-conflict")));
@@ -141,6 +143,7 @@ public sealed class LaboratoryTests
             var accepted = Success(InitialInstallationCandidate.Transform(new(plan.Composition, plan.Bindings, observed)));
             Assert.Equal(2, accepted.Applications.Count());
             Assert.Equal(2, bindings.List(profile.Name, DeploymentEnvironment.Staging).Run().Length);
+            Assert.False(File.Exists(Path.Combine(store.FullName, "profile-" + profile.Name.Value, "production.json")));
             Assert.All(plan.Targets, target =>
             {
                 Assert.Equal("Stopped", RunAppCmd("list", "site", target.Binding.Application.SiteName, "/text:state"));
