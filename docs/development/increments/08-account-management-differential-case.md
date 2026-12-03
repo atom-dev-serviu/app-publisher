@@ -1,0 +1,79 @@
+# Corte 02 — Caso conductor: Landing → Account Management
+
+**Fecha:** 2026-12-03  
+**Estado:** Realización incremental iniciada. Este documento **no certifica** instalaciones reales ni sustituye las pruebas.  
+**Alcance autorizado:** rama de App Publisher, laboratorio sintético y PR; sin merge, tags propietarios ni intervenciones IIS/SQL reales.
+
+## 1. Corrección del caso conductor
+
+La orientación inicial del bootstrap proponía instalar primero Landing Composition y luego Endorsment Composition. Al contrastar los gitlinks de sus `main`, los cuatro participantes compartidos tenían commits diferentes. Esto mezclaba dos problemas: reconocer instalaciones compartidas y decidir actualizaciones compatibles.
+
+Se adopta **Landing Composition → Account Management Composition** como primer laboratorio diferencial. En los árboles reales de `main` consultados el 2026-12-03:
+
+| Propietario | Landing | Account Management | Resultado esperado |
+| --- | --- | --- | --- |
+| `services/identity-service` | `9bcf4920569808c755bc2ddf142e82914676bea1` | mismo SHA | Conservar, si instalación verificada |
+| `services/account-service` | `8d3842f287e0c5cbf64f873097f38ca1f7625636` | mismo SHA | Conservar, si instalación verificada |
+| `services/folder-service-v2` | `7b3c2585acb01eabb178e8097a1fa01bb0926a39` | mismo SHA | Conservar, si instalación verificada |
+| `products/landing-product` | `f02e21db7c1e5d8330f9af09d0e4cf9c2d06295a` | mismo SHA | Conservar, si instalación verificada |
+| `products/account-management-product` | ausente | `7e20c059d5281ff2b9aef827ca0e934e6b86e0e6` | Instalar, si destino autorizado y vacío |
+
+Fuente propietaria: árboles Git efectivos, no tablas históricas de README.
+- [Landing Composition main](https://github.com/atom-dev-serviu/landing-composition/tree/main)
+- [Account Management Composition main](https://github.com/atom-dev-serviu/account-management-composition/tree/main)
+
+El AppHost de Account Management introduce `account-management-hosting`, que espera a `landing-hosting`. Los otros cuatro recursos están presentes en ambas Compositions.
+
+## 2. Escenario mínimo de aceptación
+
+1. Instalar sintéticamente cuatro aplicaciones de Landing y persistir una publicación exitosa en el journal de Corte 01.
+2. Resolver el estado objetivo de Account Management, con sus cinco participantes fijados.
+3. Identificar las cuatro instalaciones anteriores **por propietario, proyecto y destino autorizado**, no por Composition, perfil, alias o tag.
+4. Releer el journal y observar estado de IIS, archivos administrados, configuración presente y salud. El journal no sustituye ninguna observación actual.
+5. Obtener un plan explícito `4 × Conserve` + `1 × Install`. No recompilar, copiar ni reiniciar los cuatro binarios satisfechos.
+6. Bloquear ante destino ocupado sin procedencia, cambios de integridad, ausencia de salud, intentos incompletos, colisiones operacionales o tags desplazados.
+7. Preparar **solo** el nuevo Product antes de cualquier intervención; revalidar antes de ejecutar.
+8. Instalar el nuevo Product y comprobar que el estado objetivo completo puede verificarse sin modificar los cuatro artefactos conservados.
+
+Los puntos 1–6 son los primeros incrementos de semántica/planificación. Los puntos 7–8 requieren mecanismos y pruebas adicionales; no se declaran realizados con solo tener un modelo.
+
+## 3. Límite operacional que no debe ocultarse
+
+Los AppHosts son escenarios **Development/Testing desechables**, no contratos de publicación QA/PROD. En Account Management el AppHost enlaza `AccountManagement__LandingUrl` y configura `Landing__AccountManagementUrl` para navegación.
+
+Aunque Landing conserve **exactamente el mismo binario**, la navegación al nuevo Product podría requerir una modificación explícita de configuración operacional de Landing, y según el mecanismo de recarga podría exigir reinicio. La compatibilidad de esos valores y la responsabilidad del operador no están demostradas por el solo gitlink. Publisher **no** debe alterar silenciosamente la configuración ni afirmar integración funcional completa basándose en cinco health checks.
+
+No introducir una actualización ficticia de los cuatro participantes para resolver este problema de configuración. Registrar las obligaciones operacionales y solicitar evidencia específica cuando se requiera certificar el acceso desde Landing.
+
+## 4. Identidad y evidencia
+
+- **Estado objetivo:** Composition verificada, participante directo, tag/commit, topología y bindings autorizados.
+- **Estado registrado:** intentos exitosos previamente emitidos por Publisher, con archivos y revisiones. La ausencia o corrupción del journal impide adoptar automáticamente una instalación no vacía.
+- **Estado observado:** IIS/destino reales, integridad de archivos administrados, presencia de configuración del operador y salud; no equivale a una aprobación de migración SQL.
+- **Identidad de instalación:** repositorio propietario + proyecto publicable relativo al participante + ambiente + IIS site/path + destino físico + pool + dirección. Composition y perfil no forman parte de la identidad.
+- **Conservar:** identidad reconocida + mismo commit propietario + integridad/salud/configuración observadas. No producir efectos sobre ese Hosting.
+- **Instalar:** no existe instalación registrada ni archivos en destino autorizado; destino nuevo se observa válido.
+- **Actualizar:** requiere revisión explícita de compatibilidad y migraciones; un SHA mayor no existe como concepto, y un tag mayor no basta.
+- **Bloquear:** evidencia insuficiente, contradicción, ocupación desconocida, interferencia entre Compositions o downgrade.
+
+Los compromisos específicos de actualización de Endorsment permanecen **pendientes**. No se eliminan las restricciones históricas del primer corte para hacer pasar artificialmente el segundo.
+
+## 5. Reconstrucción y checkpoint
+
+- Rama: `infer/cut-02-differential-publication`
+- Base: `main@f53349c5396af9eb47180dd8fcd5490845364e16`
+- Inicio: dos modelos de Spaces y un contrato separado de observación en Evidence.
+- Estado de las pruebas: consultar CI del PR y los laboratorios de este corte; una compilación/validación todavía no ejecutada **no cuenta** como aprobación.
+- Próxima verificación concreta: prueba sintética de conservación de cuatro participantes y nueva instalación, más fallos cerrados en observaciones incompatibles.
+- Operaciones excluidas: despliegue real, modificación de archivos de un operador, migración de BD y merge sin autorización.
+
+## 6. Seguimiento de criterios
+
+| Criterio | Estado en este checkpoint |
+| --- | --- |
+| DC01–DC06 | Modelo inicial en realización, sujeto a pruebas y observador |
+| DC07 | Garantía objetivo: conservar no ejecuta preparación ni reinicio; verificación pendiente |
+| DC08–DC15 | Pendientes de mecanismos y evidencias de ejecución |
+| DC16 | Reorientado: primero Landing → Account Management; Endorsment como escenario posterior de actualización |
+
+El cambio del caso conductor fue solicitado explícitamente después de descubrir la divergencia de commits en Endorsment. Este documento conserva esa trayectoria sin convertir la nueva selección en prueba de que ya exista una instalación operacional.
