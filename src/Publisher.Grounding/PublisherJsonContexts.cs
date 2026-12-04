@@ -35,6 +35,8 @@ internal sealed record IsolatedIisInput(string Site, string Pool, string Path, i
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(LaboratoryIisInput))]
 [JsonSerializable(typeof(IsolatedIisInput))]
+[JsonSerializable(typeof(StandaloneIisInput))]
+[JsonSerializable(typeof(StandaloneIisObservation))]
 internal partial class PublisherIisJson : JsonSerializerContext
 {
 }
