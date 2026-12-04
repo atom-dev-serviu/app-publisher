@@ -72,6 +72,10 @@ public sealed record StandaloneCoincidence : DiscreteSpace<StandaloneCoincidence
             return new(target, StandaloneCoincidenceKind.FalseCoincidence,
                 "Installed version manifest is absent, invalid or has an unknown schema.");
         var manifest = observed.InstalledVersion;
+        if (manifest.AttemptId is null || manifest.AttemptId.Length != 32 ||
+            !manifest.AttemptId.All(Uri.IsHexDigit))
+            return new(target, StandaloneCoincidenceKind.FalseCoincidence,
+                "Installed manifest is missing its verified durable attempt identity.");
         if (!manifest.Repository.Equals(target.Owner.Source.Repository.Value, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(manifest.Commit, target.Owner.Source.Commit.Value, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(manifest.Version, target.Owner.Tag.Value, StringComparison.Ordinal) ||
