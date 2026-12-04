@@ -41,11 +41,12 @@ public sealed record StandaloneCoincidence : DiscreteSpace<StandaloneCoincidence
             return Error.New("Standalone IIS observation must cover exactly the verified target set.");
 
         return new StandaloneCoincidence(input.Plan, LanguageExt.Prelude.Seq<Item>(
-            input.Plan.Targets.Select(target => Classify(target, input.Observation.Targets.Single(t =>
+            input.Plan.Targets.Select(target => Classify(input.Plan, target, input.Observation.Targets.Single(t =>
                 t.SiteName.Equals(target.SiteName, StringComparison.OrdinalIgnoreCase)))).ToArray()));
     }
 
-    public static Item Classify(StandaloneInstallationPlan.Target target, StandaloneTargetObservation observed)
+    public static Item Classify(StandaloneInstallationPlan plan, StandaloneInstallationPlan.Target target,
+        StandaloneTargetObservation observed)
     {
         if (observed.SiteExists && !observed.DirectoryExists)
             return new(target, StandaloneCoincidenceKind.MissingDeploymentDirectory,
@@ -70,10 +71,15 @@ public sealed record StandaloneCoincidence : DiscreteSpace<StandaloneCoincidence
             observed.InstalledVersion.SchemaVersion != 1 || !observed.InstalledVersion.InstallationVerified)
             return new(target, StandaloneCoincidenceKind.FalseCoincidence,
                 "Installed version manifest is absent, invalid or has an unknown schema.");
-        if (!observed.InstalledVersion.Repository.Equals(target.Owner.Source.Repository.Value, StringComparison.OrdinalIgnoreCase))
+        var manifest = observed.InstalledVersion;
+        if (!manifest.Repository.Equals(target.Owner.Source.Repository.Value, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(manifest.Commit, target.Owner.Source.Commit.Value, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(manifest.Version, target.Owner.Tag.Value, StringComparison.Ordinal) ||
+            !manifest.Composition.Equals(plan.Composition.Version.Repository.Value, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(manifest.CompositionTag, plan.Composition.Version.Tag.Value, StringComparison.Ordinal))
             return new(target, StandaloneCoincidenceKind.FalseCoincidence,
-                "Installed manifest identifies a different owning repository.");
+                "Installed manifest provenance differs from the requested pinned Composition and participant.");
         return new(target, StandaloneCoincidenceKind.ExistingInstallationCandidate,
-            "Existing installation recognized; version updates remain unsupported.");
+            "Existing pinned installation recognized; updates remain unsupported.");
     }
 }
