@@ -3,6 +3,8 @@ using Publisher.Grounding;
 using Publisher.Spaces.Definitions;
 using Publisher.Work.Sources;
 using Publisher.Work.Sources.Features;
+using Publisher.Work.Standalone;
+using Publisher.Work.Standalone.Features;
 
 namespace Publisher.Hosting;
 
@@ -48,23 +50,19 @@ internal static class StandaloneCommandLine
                 var source = new SourceDiscoveryAlgebra(
                     new GitTagReader(useGitCredentialManager: gcm).Read,
                     new TaggedCompositionInspector(useGitCredentialManager: gcm).Inspect);
-                return InspectCompositionSource.Get(new(request.repository, request.tag)).Run(source).Match(
-                    Succ: discovered => StandaloneInstallationPlan.Transform(new(discovered.Composition,
-                        request.environment, request.destination, request.first, request.https)).Match(
-                        Succ: plan =>
-                        {
-                            output.WriteLine($"Verified Composition: {plan.Composition.Version.Repository.Value} {plan.Composition.Version.Tag.Value} {plan.Composition.Version.TargetObject.Value}");
-                            var observation = new StandaloneIisInspector().Observe(plan).Run();
-                            return StandaloneCoincidence.Transform(new(plan, observation)).Match(
-                                Succ: coincidence =>
-                                {
-                                    foreach (var item in coincidence.Items)
-                                        output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Kind}\t{item.Diagnostic}");
-                                    output.WriteLine("Preview only. No IIS, files or application configuration changed.");
-                                    return coincidence.AllCreation ? 0 : Fail("Standalone installation is not a clean creation candidate for every application.");
-                                }, Fail: e => Fail(e.ToString()));
-                        }, Fail: e => Fail(e.ToString())),
-                    Fail: e => Fail("Composition verification failed: " + e));
+                var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
+                return InspectStandaloneInstallation.Get(new(request.repository, request.tag,
+                    request.environment, request.destination, request.first, request.https)).Run(runtime).Match(
+                    Succ: result =>
+                    {
+                        var coincidence = result.Coincidence;
+                        var version = coincidence.Plan.Composition.Version;
+                        output.WriteLine($"Verified Composition: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
+                        foreach (var item in coincidence.Items)
+                            output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Kind}\t{item.Diagnostic}");
+                        output.WriteLine("Preview only. No IIS, files or application configuration changed.");
+                        return coincidence.AllCreation ? 0 : Fail("Standalone installation is not a clean creation candidate for every application.");
+                    }, Fail: e => Fail("Standalone inspection failed: " + e));
             }
             catch (Exception)
             {
