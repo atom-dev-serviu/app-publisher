@@ -105,41 +105,7 @@ try {
                             throw 'Invalid manifest contract'
                         }
                         $attempt = [string]$data.attemptId
-                        if ($attempt -notmatch '^[a-fA-F0-9]{32}
-                    } catch { $manifestError = 'Invalid installation manifest' }
-                }
-            }
-            $targets += [ordered]@{
-                SiteName = $name
-                SiteExists = $siteExists
-                DirectoryExists = $directoryExists
-                IisPhysicalPath = $physical
-                IisPool = $pool
-                DedicatedPool = $dedicated
-                BindingMatches = $bindingMatches
-                NoForeignApplications = $noForeign
-                Linked = $linked
-                PoolNameConflict = $null -ne $server.ApplicationPools[$name] -and -not $siteExists
-                PortAvailable = ($ports -notcontains $port) -and ($listeners -notcontains $port)
-                InstalledVersion = $manifest
-                ManifestError = $manifestError
-            }
-        }
-        [ordered]@{
-            Targets = @($targets)
-            IisAvailable = $true
-            DotnetSdkAvailable = $hasSdk
-            HostingRuntimeAvailable = $hasRuntime
-            IsElevated = $isElevated
-            AspNetCoreModuleAvailable = $moduleAvailable
-        } | ConvertTo-Json -Depth 6 -Compress
-    } finally { $server.Dispose() }
-} catch {
-    # Never forward arbitrary IIS or manifest content into diagnostic output.
-    [Console]::Error.WriteLine('Standalone IIS observation failed.')
-    exit 1
-}
-) {
+                        if ($attempt -notmatch '^[a-fA-F0-9]{32}$') {
                             throw 'The installed manifest has no durable attempt identity'
                         }
                         $journalRoot = Join-Path (Join-Path $root '.publisher') 'attempts'
