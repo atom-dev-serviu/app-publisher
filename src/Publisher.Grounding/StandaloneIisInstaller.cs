@@ -11,7 +11,8 @@ namespace Publisher.Grounding;
 // New installation only. Preflight happens twice, including immediately before
 // provisioning. Every uncertain effect is journaled and never auto-rolled back.
 public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
-    Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration)
+    Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
+    Func<PreparationWorkspaceRegistry>? createRegistry = null)
 {
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
@@ -28,7 +29,8 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
 
         RequireCleanCandidate(plan);
         using var journal = StandalonePublicationJournal.Open(plan);
-        var registry = new PreparationWorkspaceRegistry(useGitCredentialManager: useGitCredentialManager);
+        var registry = createRegistry?.Invoke() ??
+            new PreparationWorkspaceRegistry(useGitCredentialManager: useGitCredentialManager);
         try
         {
             journal.Record("PreparationStarted");
