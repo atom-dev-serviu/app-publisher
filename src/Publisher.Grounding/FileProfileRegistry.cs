@@ -62,10 +62,20 @@ public sealed class FileProfileRegistry
         if ((File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Linked profile directory cannot be retired.");
         _ = Read(destination, name);
-        // Avoid moving a profile whose contents escape through junctions or links.
-        foreach (var entry in Directory.EnumerateFileSystemEntries(destination, "*", SearchOption.AllDirectories))
-            if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Linked entries in a profile cannot be retired.");
+        // Inspect each directory entry before traversal: recursive enumeration
+        // can itself follow a junction before the link is detected.
+        var pending = new Stack<string>();
+        pending.Push(destination);
+        while (pending.Count > 0)
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(pending.Pop()))
+            {
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Linked entries in a profile cannot be retired.");
+                if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+            }
+        }
         var backup = Path.Combine(root, ".retired-profile-" + name.Value + "-" + Guid.NewGuid().ToString("N"));
         Directory.Move(destination, backup);
         if (Directory.Exists(destination) || !Directory.Exists(backup))
