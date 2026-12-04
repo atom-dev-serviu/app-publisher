@@ -1,0 +1,94 @@
+using LanguageExt;
+using Publisher.Grounding;
+using Publisher.Spaces.Definitions;
+using Publisher.Work.Sources;
+using Publisher.Work.Sources.Features;
+using Publisher.Work.Standalone;
+using Publisher.Work.Standalone.Features;
+
+namespace Publisher.Hosting;
+
+// Standalone is independent of legacy profiles and deployment bindings.
+// Apply requires fresh observation, journal admission and operator configuration handoff.
+internal static class StandaloneCommandLine
+{
+    public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
+    {
+        int Fail(string message) { error.WriteLine(message); return 2; }
+        if (args.Length < 8 || args[0] != "install")
+            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
+        var options = args.Skip(4).ToArray();
+        bool apply = options.Contains("--apply");
+        var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
+        var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
+        var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
+        bool gcm = options.Contains("--github-gcm");
+        if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
+            options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
+            options.Count(x => x == "--github-gcm") > 1 ||
+            options.Count(x => x == "--apply") > 1 ||
+            options.Length != 4 + (gcm ? 1 : 0) + (apply ? 1 : 0) + cert.Length ||
+            !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var port))
+            return Fail("Specify exactly one --root and --first-port and optional --github-gcm or HTTPS certificate reference.");
+        var certificate = cert.Length == 0
+            ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
+            : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
+                .Map(c => LanguageExt.Prelude.Some(c));
+        var parsed = from repository in RepositoryReference.Transform(new(args[1]))
+                     from tag in PublicationTag.Transform(new(args[2]))
+                     from environment in DeploymentEnvironment.Transform(new(args[3]))
+                     from destination in WindowsInstallDirectory.Transform(new(root[0]))
+                     from first in LaboratoryPort.Transform(new(port))
+                     from https in certificate
+                     select (repository, tag, environment, destination, first, https);
+        return parsed.Match(Succ: request =>
+        {
+            try
+            {
+                var source = new SourceDiscoveryAlgebra(
+                    new GitTagReader(useGitCredentialManager: gcm).Read,
+                    new TaggedCompositionInspector(useGitCredentialManager: gcm).Inspect);
+                var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
+                var inspection = new InspectStandaloneInstallation.Request(request.repository, request.tag,
+                    request.environment, request.destination, request.first, request.https);
+                if (apply)
+                {
+                    var installer = new StandaloneIisInstaller(gcm, settings =>
+                    {
+                        output.WriteLine("IIS sites and application artifacts were provisioned. Configure owner-managed settings in a separate terminal/editor:");
+                        foreach (var setting in settings) output.WriteLine("  " + setting);
+                        output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
+                        return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
+                    });
+                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install);
+                    return ExecuteStandaloneInstallation.Get(new(inspection)).Run(execution).Match(
+                        Succ: result =>
+                        {
+                            output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
+                            return 0;
+                        },
+                        Fail: _ => Fail("Standalone installation did not complete. Do not retry automatically; inspect the durable journal under ROOT\\.publisher\\attempts and the current IIS state."));
+                }
+                return InspectStandaloneInstallation.Get(new(request.repository, request.tag,
+                    request.environment, request.destination, request.first, request.https)).Run(runtime).Match(
+                    Succ: result =>
+                    {
+                        var coincidence = result.Coincidence;
+                        var version = coincidence.Plan.Composition.Version;
+                        output.WriteLine($"Verified Composition: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
+                        foreach (var item in coincidence.Items)
+                            output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Kind}\t{item.Diagnostic}");
+                        output.WriteLine("Preview only. No IIS, files or application configuration changed.");
+                        return coincidence.AllCreation ? 0 : Fail("Standalone installation is not a clean creation candidate for every application.");
+                    }, Fail: e => Fail("Standalone inspection failed: " + e));
+            }
+            catch (Exception)
+            {
+                return Fail(apply
+                    ? "Standalone apply failed. Inspect the durable journal and IIS state before further action."
+                    : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
+            }
+        }, Fail: e => Fail(e.ToString()));
+    }
+}
