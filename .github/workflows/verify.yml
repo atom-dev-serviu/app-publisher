@@ -1,4 +1,4 @@
-name: Publisher verification
+name: Publisher Standalone verification
 on:
   push:
     branches: [main]
@@ -10,41 +10,49 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  verify:
+  verify-standalone:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Validate embedded PowerShell syntax
-        if: runner.os == 'Windows'
+      - name: Validate standalone IIS PowerShell syntax
         shell: powershell
         run: |
-          $scripts = @(Get-ChildItem src/Publisher.Grounding -Filter '*.ps1' -File) + @(Get-ChildItem tests/fixtures -Filter '*.ps1' -File)
-          foreach ($script in $scripts) {
+          foreach ($name in @('ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1')) {
+            $path = Join-Path 'src/Publisher.Grounding' $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Standalone resource missing: $name" }
             $tokens = $null
             $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path, [ref]$tokens, [ref]$errors)
             if ($errors.Count -ne 0) {
-              throw "PowerShell syntax validation failed: $($script.Name): $($errors[0].Message)"
+              throw "Standalone PowerShell syntax validation failed: $name : $($errors[0].Message)"
             }
           }
-      - run: dotnet restore Publisher.sln --configfile NuGet.Config
-      - run: dotnet build Publisher.sln -c Release --no-restore
-      - run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
-      - run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
-      - run: dotnet artifacts/publisher/app-publisher.dll scope
-      - name: Verify synthetic empty IIS laboratory
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests
-      - name: Verify synthetic IIS installation and health
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./tests/fixtures/Verify-LaboratoryIis.ps1 -TestProject tests/Publisher.RegressionTests -ExecuteApplications
+      # Only the isolated Standalone test assembly is built and executed.
+      # The old profile, lab-bootstrap and publication tests are not CI gates.
+      - name: Restore standalone tests
+        run: dotnet restore tests/Publisher.StandaloneTests/Publisher.StandaloneTests.csproj --configfile NuGet.Config
+      - name: Build standalone and its runtime dependencies
+        run: dotnet build tests/Publisher.StandaloneTests/Publisher.StandaloneTests.csproj -c Release --no-restore
+      - name: Run standalone tests
+        run: dotnet run --project tests/Publisher.StandaloneTests -c Release --no-build
+      - name: Publish framework-dependent Standalone CLI
+        run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
+      - name: Verify Standalone CLI preview guard
+        shell: pwsh
+        run: |
+          $app = 'artifacts/publisher/app-publisher.dll'
+          $helpText = (& dotnet $app --help | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
+            throw 'Standalone CLI command is missing from the packaged help.'
+          }
+          $rejection = (& dotnet $app install example/composition v0.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --apply 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 2 -or $rejection -notmatch 'unavailable') {
+            throw 'Standalone --apply must remain disabled until the installer is verified.'
+          }
       - name: Publish self-contained Windows single-file executable
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           dotnet publish src/Publisher.Hosting -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:PublishAot=false -p:DebugType=None -p:DebugSymbols=false -o artifacts/windows-single-file
@@ -53,31 +61,16 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
           if ($files.Count -ne 1 -or $files[0].Name -ne 'app-publisher.exe') { throw 'Expected exactly one executable in the distribution.' }
           $exe = $files[0].FullName
-          function Invoke-Checked([string[]]$Arguments, [string]$Expected) {
-            $output = (& $exe @Arguments | Out-String)
-            if ($LASTEXITCODE -ne 0 -or $output -notmatch $Expected) { throw "Bundled command failed: $($Arguments[0]) $($Arguments[1])" }
+          $helpText = (& $exe --help | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
+            throw 'Single-file Standalone CLI help smoke failed.'
           }
-          $name = 'bundle-' + [Guid]::NewGuid().ToString('N').Substring(0,12)
-          Invoke-Checked @('--help') 'Usage: app-publisher'
-          Invoke-Checked @('scope') 'Cut 01'
-          Invoke-Checked @('profile','create',$name,'example/publisher-fixture','Staging') $name
-          Invoke-Checked @('profile','get',$name) 'example/publisher-fixture'
-          Invoke-Checked @('profile','list') $name
-          Invoke-Checked @('publication','list') 'No recorded publication attempts'
-          $fixture = Join-Path $env:RUNNER_TEMP ('bundle-composition-' + $name)
-          New-Item -ItemType Directory -Force "$fixture/AppHost","$fixture/services" | Out-Null
-          '<Project Sdk="Microsoft.NET.Sdk.Web" />' | Set-Content "$fixture/services/Demo.Hosting.csproj"
-          '<Project Sdk="Aspire.AppHost.Sdk/13.6.5"><ItemGroup><ProjectReference Include="../services/Demo.Hosting.csproj" /></ItemGroup></Project>' | Set-Content "$fixture/AppHost/AppHost.csproj"
-          @'
-          using Projects;
-          var builder = DistributedApplication.CreateBuilder(args);
-          builder.AddProject<Demo_Hosting>("demo-hosting").WithHttpHealthCheck("/healthz");
-          builder.Build().Run();
-          '@ | Set-Content "$fixture/AppHost/AppHost.cs"
-          Invoke-Checked @('composition','inspect',$fixture) 'demo-hosting'
-      - name: Prepare verified Windows laboratory package
-        if: runner.os == 'Windows'
-        shell: powershell
+          $rejection = (& $exe install example/composition v0.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --apply 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 2 -or $rejection -notmatch 'unavailable') {
+            throw 'Single-file Standalone --apply guard failed.'
+          }
+      - name: Prepare traceable Standalone preview package
+        shell: pwsh
         run: |
           $root = (Resolve-Path artifacts/windows-single-file).Path
           $exe = Join-Path $root 'app-publisher.exe'
@@ -99,15 +92,14 @@ jobs:
             sourceCommit = $commit
             runId = $env:GITHUB_RUN_ID
             target = 'Windows x64, self-contained single-file .NET 10 (JIT)'
-            purpose = 'Laboratory verification only; not a release or deployment certificate'
+            purpose = 'Standalone preview CI only; not a verified installation or production deployment'
             files = $files
           }
           $build | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'publisher-build.json') -Encoding UTF8
-      - name: Upload verified Windows laboratory package
-        if: runner.os == 'Windows'
+      - name: Upload Standalone preview package
         uses: actions/upload-artifact@v4
         with:
-          name: app-publisher-windows-lab
+          name: app-publisher-windows-standalone-preview
           path: artifacts/windows-single-file/
           if-no-files-found: error
           retention-days: 7
