@@ -38,6 +38,9 @@ jobs:
         run: dotnet build tests/Publisher.StandaloneTests/Publisher.StandaloneTests.csproj -c Release --no-restore
       - name: Run standalone tests
         run: dotnet run --project tests/Publisher.StandaloneTests -c Release --no-build
+      - name: Real IIS Standalone end-to-end installation on disposable Windows runner
+        shell: powershell
+        run: ./tests/fixtures/Run-StandaloneIis.ps1
       - name: Publish framework-dependent Standalone CLI
         run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
       - name: Verify Standalone CLI command availability
