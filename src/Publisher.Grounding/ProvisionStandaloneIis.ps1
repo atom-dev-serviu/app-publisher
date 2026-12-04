@@ -64,7 +64,7 @@ try {
         foreach ($application in $site.Applications) {
             foreach ($directory in $application.VirtualDirectories) {
                 $path = [Environment]::ExpandEnvironmentVariables([string]$directory.PhysicalPath)
-                if (-not [IO.Path]::IsPathFullyQualified($path) -or $path.Contains('%')) {
+                if ($path -notmatch '^[A-Za-z]:\\' -or $path.Contains('%')) {
                     throw 'An existing IIS physical path is unresolved.'
                 }
                 $existingPaths += [IO.Path]::GetFullPath($path)
