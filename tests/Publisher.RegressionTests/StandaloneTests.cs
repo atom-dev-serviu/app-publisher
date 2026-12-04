@@ -1,0 +1,87 @@
+using System.Collections.Immutable;
+using LanguageExt;
+using Publisher.Spaces.Definitions;
+using Publisher.Spaces.Evidence;
+
+namespace Publisher.RegressionTests;
+
+public sealed class StandaloneTests
+{
+    private static T Ok<T>(Fin<T> value) => value.Match(Succ: x => x, Fail: e => throw new Exception(e.ToString()));
+    private static readonly string A = new('a', 40);
+    private static readonly string B = new('b', 40);
+    private static StandaloneInstallationPlan Plan()
+    {
+        var repository = Ok(RepositoryReference.Transform(new("example/composition")));
+        var tag = Ok(PublicationTag.Transform(new("v0.1")));
+        var version = Ok(ResolvedPublicationTag.Transform(new(repository, tag, [new("v0.1", A, null)])));
+        var topology = new AppHostObservation([
+            new("a-service", "services/a/A.Hosting.csproj", "/healthz", [], []),
+            new("b-product", "products/b/B.Hosting.csproj", "/healthz", ["a-service"], [])]);
+        var observed = new VerifiedCompositionObservation(A, A, topology,
+            [new("services/a", "example/a", A, A, true), new("products/b", "example/b", B, B, true)],
+            [new("services/a", "v0.1", A, A), new("products/b", "v0.2", B, B)]);
+        var composition = Ok(VersionedComposition.Transform(new(version, observed)));
+        return Ok(StandaloneInstallationPlan.Transform(new(composition, DeploymentEnvironment.Staging,
+            Ok(WindowsInstallDirectory.Transform(new(@"D:\Serviu\Publishing"))),
+            Ok(LaboratoryPort.Transform(new(45100))))));
+    }
+
+    private static StandaloneTargetObservation Observation(StandaloneInstallationPlan.Target target,
+        bool site, bool directory, string? physicalPath = null, InstalledVersionObservation? manifest = null) =>
+        new(target.SiteName, site, directory, physicalPath ?? target.Destination.Value,
+            target.Pool.Value, true, true, true, false, false, true,
+            manifest, null);
+
+    [Fact]
+    public void Profile_free_targets_derive_repository_names_and_directories()
+    {
+        var targets = Plan().Targets.ToArray();
+        Assert.Equal(new[] { "a", "b" }, targets.Select(t => t.SiteName));
+        Assert.Equal(new[] { @"D:\Serviu\Publishing\a", @"D:\Serviu\Publishing\b" },
+            targets.Select(t => t.Destination.Value));
+        Assert.Equal("http://127.0.0.1:45100/healthz", targets[0].HealthAddress.AbsoluteUri);
+        Assert.Equal(Plan(), Plan());
+    }
+
+    [Fact]
+    public void Four_cases_are_distinct_and_false_coincidences_never_adopt()
+    {
+        var target = Plan().Targets.First();
+        Assert.Equal(StandaloneCoincidenceKind.CreationCandidate,
+            StandaloneCoincidence.Classify(target, Observation(target, false, false)).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.MissingIisSite,
+            StandaloneCoincidence.Classify(target, Observation(target, false, true)).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.MissingDeploymentDirectory,
+            StandaloneCoincidence.Classify(target, Observation(target, true, false)).Kind);
+        var installed = new InstalledVersionObservation(1, target.Owner.Source.Repository.Value,
+            "v0.1", A, "example/composition", "v0.1", true);
+        Assert.Equal(StandaloneCoincidenceKind.ExistingInstallationCandidate,
+            StandaloneCoincidence.Classify(target, Observation(target, true, true, manifest: installed)).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, Observation(target, true, true, physicalPath: @"D:\Other", manifest: installed)).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, Observation(target, true, true)).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, Observation(target, true, true,
+                manifest: installed with { Repository = "example/unrelated" })).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, Observation(target, true, true,
+                manifest: installed with { InstallationVerified = false })).Kind);
+    }
+
+    [Fact]
+    public void Incomplete_or_duplicate_observation_is_not_accepted()
+    {
+        var plan = Plan();
+        var first = plan.Targets.First();
+        var item = Observation(first, false, false);
+        Assert.True(StandaloneCoincidence.Transform(new(plan,
+            new StandaloneIisObservation([item], true, true, true))).IsFail);
+        Assert.True(StandaloneCoincidence.Transform(new(plan,
+            new StandaloneIisObservation([item, item], true, true, true))).IsFail);
+        var complete = new StandaloneIisObservation(
+            plan.Targets.Select(t => Observation(t, false, false)).ToImmutableArray(), true, true, true);
+        Assert.True(StandaloneCoincidence.Transform(new(plan, complete)).IsSucc);
+    }
+}
