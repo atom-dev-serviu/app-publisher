@@ -4,7 +4,8 @@ namespace Publisher.Spaces.Evidence;
 
 // Read-only observations. A site name is not sufficient ownership evidence.
 public sealed record InstalledVersionObservation(int SchemaVersion, string Repository,
-    string Version, string Commit, string Composition, string CompositionTag, bool InstallationVerified);
+    string Version, string Commit, string Composition, string CompositionTag, bool InstallationVerified,
+    string? AttemptId = null);
 
 public sealed record StandaloneTargetObservation(string SiteName, bool SiteExists,
     bool DirectoryExists, string? IisPhysicalPath, string? IisPool, bool DedicatedPool,
