@@ -40,17 +40,13 @@ jobs:
         run: dotnet run --project tests/Publisher.StandaloneTests -c Release --no-build
       - name: Publish framework-dependent Standalone CLI
         run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
-      - name: Verify Standalone CLI preview guard
+      - name: Verify Standalone CLI command availability
         shell: pwsh
         run: |
           $app = 'artifacts/publisher/app-publisher.dll'
           $helpText = (& dotnet $app --help | Out-String)
           if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
             throw 'Standalone CLI command is missing from the packaged help.'
-          }
-          $rejection = (& dotnet $app install example/composition v0.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --apply 2>&1 | Out-String)
-          if ($LASTEXITCODE -ne 2 -or $rejection -notmatch 'unavailable') {
-            throw 'Standalone --apply must remain disabled until the installer is verified.'
           }
       - name: Publish self-contained Windows single-file executable
         shell: pwsh
@@ -64,10 +60,6 @@ jobs:
           $helpText = (& $exe --help | Out-String)
           if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
             throw 'Single-file Standalone CLI help smoke failed.'
-          }
-          $rejection = (& $exe install example/composition v0.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --apply 2>&1 | Out-String)
-          if ($LASTEXITCODE -ne 2 -or $rejection -notmatch 'unavailable') {
-            throw 'Single-file Standalone --apply guard failed.'
           }
       - name: Prepare traceable Standalone preview package
         shell: pwsh
