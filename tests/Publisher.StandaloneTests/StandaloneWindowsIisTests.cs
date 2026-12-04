@@ -43,6 +43,7 @@ public sealed class StandaloneWindowsIisTests
             [participantRepository] = participantPath
         };
         Exception? testFailure = null;
+        string? syntheticIisDetail = null;
         try
         {
             Directory.CreateDirectory(sourceRoot);
@@ -79,7 +80,8 @@ public sealed class StandaloneWindowsIisTests
                 // and never enter Publisher logs or journals.
                 File.WriteAllText(settings[0], "{}");
                 return true;
-            }, () => PreparationWorkspaceRegistry.ForFixture(repositories));
+            }, () => PreparationWorkspaceRegistry.ForFixture(repositories),
+                detail => syntheticIisDetail = detail);
             var execution = new StandaloneExecutionAlgebra(observation, installer.Install);
             var action = ExecuteStandaloneInstallation.Get(new(inspection));
 
@@ -139,7 +141,10 @@ public sealed class StandaloneWindowsIisTests
             // only our own durable journal event labels are inspected.
             throw new InvalidOperationException(
                 "Synthetic Standalone IIS fixture failed; last journal phase: " +
-                LastJournalPhase(root), failure);
+                LastJournalPhase(root) +
+                (string.IsNullOrWhiteSpace(syntheticIisDetail) ? "" :
+                    "; fixture-only IIS diagnostic: " + syntheticIisDetail),
+                failure);
         }
         finally
         {
