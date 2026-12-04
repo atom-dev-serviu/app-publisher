@@ -40,7 +40,7 @@ public sealed record StandaloneCoincidence : DiscreteSpace<StandaloneCoincidence
                 .SetEquals(input.Observation.Targets.Select(t => t.SiteName)))
             return Error.New("Standalone IIS observation must cover exactly the verified target set.");
 
-        return new StandaloneCoincidence(input.Plan, LanguageExt.Prelude.Seq(
+        return new StandaloneCoincidence(input.Plan, LanguageExt.Prelude.Seq<Item>(
             input.Plan.Targets.Select(target => Classify(target, input.Observation.Targets.Single(t =>
                 t.SiteName.Equals(target.SiteName, StringComparison.OrdinalIgnoreCase)))).ToArray()));
     }
