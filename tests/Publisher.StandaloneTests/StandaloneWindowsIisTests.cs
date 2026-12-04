@@ -169,8 +169,10 @@ public sealed class StandaloneWindowsIisTests
             if (attempts.Length != 1) return "attempt count " + attempts.Length;
             using var json = JsonDocument.Parse(File.ReadAllText(attempts[0]));
             var events = json.RootElement.GetProperty("events");
-            return events.GetArrayLength() == 0 ? "empty journal" :
-                events[events.GetArrayLength() - 1].GetProperty("phase").GetString() ?? "unknown";
+            var phases = events.EnumerateArray()
+                .Select(e => e.GetProperty("phase").GetString() ?? "unknown")
+                .TakeLast(8).ToArray();
+            return phases.Length == 0 ? "empty journal" : string.Join(" > ", phases);
         }
         catch { return "unreadable journal"; }
     }
