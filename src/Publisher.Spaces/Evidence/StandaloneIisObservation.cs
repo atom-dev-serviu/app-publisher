@@ -1,0 +1,15 @@
+using System.Collections.Immutable;
+
+namespace Publisher.Spaces.Evidence;
+
+// Read-only observations. A site name is not sufficient ownership evidence.
+public sealed record InstalledVersionObservation(int SchemaVersion, string Repository,
+    string Version, string Commit, string Composition, string CompositionTag);
+
+public sealed record StandaloneTargetObservation(string SiteName, bool SiteExists,
+    bool DirectoryExists, string? IisPhysicalPath, string? IisPool, bool DedicatedPool,
+    bool BindingMatches, bool NoForeignApplications, bool Linked, bool PoolNameConflict,
+    bool PortAvailable, InstalledVersionObservation? InstalledVersion, string? ManifestError);
+
+public sealed record StandaloneIisObservation(ImmutableArray<StandaloneTargetObservation> Targets,
+    bool IisAvailable, bool DotnetSdkAvailable, bool HostingRuntimeAvailable);
