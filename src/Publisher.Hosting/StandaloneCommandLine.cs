@@ -8,19 +8,17 @@ using Publisher.Work.Standalone.Features;
 
 namespace Publisher.Hosting;
 
-// Preview is read-only and intentionally isolated from the legacy profile CLI.
-// --apply is not admitted until installation journaling and IIS revalidation
-// can give a verified, restart-safe outcome.
+// Standalone is independent of legacy profiles and deployment bindings.
+// Apply requires fresh observation, journal admission and operator configuration handoff.
 internal static class StandaloneCommandLine
 {
-    public static int Run(string[] args, TextWriter output, TextWriter error)
+    public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
         if (args.Length < 8 || args[0] != "install")
-            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT]. Preview only.");
+            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
         var options = args.Skip(4).ToArray();
-        if (options.Contains("--apply"))
-            return Fail("Standalone --apply is unavailable in this increment. No IIS changes were made.");
+        bool apply = options.Contains("--apply");
         var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
         var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
         var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
@@ -28,7 +26,8 @@ internal static class StandaloneCommandLine
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
             options.Count(x => x == "--github-gcm") > 1 ||
-            options.Length != 4 + (gcm ? 1 : 0) + cert.Length ||
+            options.Count(x => x == "--apply") > 1 ||
+            options.Length != 4 + (gcm ? 1 : 0) + (apply ? 1 : 0) + cert.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
             return Fail("Specify exactly one --root and --first-port and optional --github-gcm or HTTPS certificate reference.");
@@ -51,6 +50,26 @@ internal static class StandaloneCommandLine
                     new GitTagReader(useGitCredentialManager: gcm).Read,
                     new TaggedCompositionInspector(useGitCredentialManager: gcm).Inspect);
                 var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
+                var inspection = new InspectStandaloneInstallation.Request(request.repository, request.tag,
+                    request.environment, request.destination, request.first, request.https);
+                if (apply)
+                {
+                    var installer = new StandaloneIisInstaller(gcm, settings =>
+                    {
+                        output.WriteLine("IIS sites and application artifacts were provisioned. Configure owner-managed settings in a separate terminal/editor:");
+                        foreach (var setting in settings) output.WriteLine("  " + setting);
+                        output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
+                        return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
+                    });
+                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install);
+                    return ExecuteStandaloneInstallation.Get(new(inspection)).Run(execution).Match(
+                        Succ: result =>
+                        {
+                            output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
+                            return 0;
+                        },
+                        Fail: _ => Fail("Standalone installation did not complete. Do not retry automatically; inspect the durable journal under ROOT\\.publisher\\attempts and the current IIS state."));
+                }
                 return InspectStandaloneInstallation.Get(new(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https)).Run(runtime).Match(
                     Succ: result =>
@@ -66,7 +85,9 @@ internal static class StandaloneCommandLine
             }
             catch (Exception)
             {
-                return Fail("Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
+                return Fail(apply
+                    ? "Standalone apply failed. Inspect the durable journal and IIS state before further action."
+                    : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
             }
         }, Fail: e => Fail(e.ToString()));
     }
