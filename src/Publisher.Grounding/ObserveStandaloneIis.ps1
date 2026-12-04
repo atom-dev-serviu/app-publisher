@@ -9,6 +9,10 @@ try {
     $runtimeVersions = @(& dotnet --list-runtimes 2>$null)
     $hasSdk = $sdkVersions.Count -gt 0
     $hasRuntime = @($runtimeVersions | Where-Object { $_ -match '^Microsoft\.AspNetCore\.App 10\.' }).Count -gt 0
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    $isElevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $module = Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
+    $moduleAvailable = Test-Path -LiteralPath $module -PathType Leaf
     $server = [Microsoft.Web.Administration.ServerManager]::new()
     try {
         $targets = @()
@@ -126,6 +130,8 @@ try {
             IisAvailable = $true
             DotnetSdkAvailable = $hasSdk
             HostingRuntimeAvailable = $hasRuntime
+            IsElevated = $isElevated
+            AspNetCoreModuleAvailable = $moduleAvailable
         } | ConvertTo-Json -Depth 6 -Compress
     } finally { $server.Dispose() }
 } catch {
