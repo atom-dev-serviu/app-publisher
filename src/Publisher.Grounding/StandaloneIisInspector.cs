@@ -34,7 +34,7 @@ public sealed class StandaloneIisInspector
         using var process = Process.Start(start) ?? throw new IOException("Standalone IIS observer could not start.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        process.StandardInput.Write(JsonSerializer.Serialize(new StandaloneIisInput(
+        process.StandardInput.Write(JsonSerializer.Serialize(new StandaloneIisInput(plan.Root.Value,
             plan.Targets.Select(t => new StandaloneIisTargetInput(t.SiteName,
                 t.Destination.Value, new Uri(t.Address.Value).Port,
                 new Uri(t.Address.Value).Scheme,
@@ -56,6 +56,6 @@ public sealed class StandaloneIisInspector
     });
 }
 
-internal sealed record StandaloneIisInput(StandaloneIisTargetInput[] Targets);
+internal sealed record StandaloneIisInput(string Root, StandaloneIisTargetInput[] Targets);
 internal sealed record StandaloneIisTargetInput(string SiteName, string Path, int Port,
     string Scheme, string? CertificateThumbprint);
