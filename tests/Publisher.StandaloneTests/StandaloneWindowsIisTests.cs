@@ -42,6 +42,7 @@ public sealed class StandaloneWindowsIisTests
             [compositionRepository] = compositionPath,
             [participantRepository] = participantPath
         };
+        Exception? testFailure = null;
         try
         {
             Directory.CreateDirectory(sourceRoot);
@@ -131,14 +132,63 @@ public sealed class StandaloneWindowsIisTests
             Assert.Equal(1, ownerConfirmations);
             Assert.True(File.Exists(journal));
         }
+        catch (Exception failure)
+        {
+            testFailure = failure;
+            // No application configuration values enter test diagnostics;
+            // only our own durable journal event labels are inspected.
+            throw new InvalidOperationException(
+                "Synthetic Standalone IIS fixture failed; last journal phase: " +
+                LastJournalPhase(root), failure);
+        }
         finally
         {
-            // These names and directories are generated within this CI test only.
-            RemoveDisposableIisObject("site", siteName, "site.name");
-            RemoveDisposableIisObject("apppool", siteName, "apppool.name");
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-            if (Directory.Exists(sourceRoot)) Directory.Delete(sourceRoot, recursive: true);
+            // Cleanup cannot conceal a failed assertion or installation.
+            // Every path below is freshly derived from this CI-only nonce.
+            try
+            {
+                RemoveDisposableIisObject("site", siteName, "site.name");
+                RemoveDisposableIisObject("apppool", siteName, "apppool.name");
+                DeleteFixtureTree(root);
+                DeleteFixtureTree(sourceRoot);
+            }
+            catch (Exception) when (testFailure is not null)
+            {
+                // Preserve the original exception and its journal phase.
+            }
         }
+    }
+
+    private static string LastJournalPhase(string root)
+    {
+        try
+        {
+            var path = Path.Combine(root, ".publisher", "attempts");
+            if (!Directory.Exists(path)) return "not opened";
+            var attempts = Directory.EnumerateFiles(path, "attempt-*.json").ToArray();
+            if (attempts.Length != 1) return "attempt count " + attempts.Length;
+            using var json = JsonDocument.Parse(File.ReadAllText(attempts[0]));
+            var events = json.RootElement.GetProperty("events");
+            return events.GetArrayLength() == 0 ? "empty journal" :
+                events[events.GetArrayLength() - 1].GetProperty("phase").GetString() ?? "unknown";
+        }
+        catch { return "unreadable journal"; }
+    }
+
+    private static void DeleteFixtureTree(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        // Git stores object files read-only on Windows; they must be made
+        // writable before deleting only this test-owned directory tree.
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+        {
+            var attributes = File.GetAttributes(entry);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Linked disposable test tree cannot be deleted safely.");
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
+        }
+        Directory.Delete(path, recursive: true);
     }
 
     private static void CreateParticipant(string path)
