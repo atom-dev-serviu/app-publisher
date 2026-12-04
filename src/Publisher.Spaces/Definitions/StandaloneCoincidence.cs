@@ -67,7 +67,7 @@ public sealed record StandaloneCoincidence : DiscreteSpace<StandaloneCoincidence
             return new(target, StandaloneCoincidenceKind.FalseCoincidence,
                 "IIS path, pool, virtual applications or bindings conflict with the expected target.");
         if (observed.InstalledVersion is null || observed.ManifestError is not null ||
-            observed.InstalledVersion.SchemaVersion != 1)
+            observed.InstalledVersion.SchemaVersion != 1 || !observed.InstalledVersion.InstallationVerified)
             return new(target, StandaloneCoincidenceKind.FalseCoincidence,
                 "Installed version manifest is absent, invalid or has an unknown schema.");
         if (!observed.InstalledVersion.Repository.Equals(target.Owner.Source.Repository.Value, StringComparison.OrdinalIgnoreCase))
