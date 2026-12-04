@@ -12,4 +12,5 @@ public sealed record StandaloneTargetObservation(string SiteName, bool SiteExist
     bool PortAvailable, InstalledVersionObservation? InstalledVersion, string? ManifestError);
 
 public sealed record StandaloneIisObservation(ImmutableArray<StandaloneTargetObservation> Targets,
-    bool IisAvailable, bool DotnetSdkAvailable, bool HostingRuntimeAvailable);
+    bool IisAvailable, bool DotnetSdkAvailable, bool HostingRuntimeAvailable,
+    bool IsElevated = false, bool AspNetCoreModuleAvailable = false);
