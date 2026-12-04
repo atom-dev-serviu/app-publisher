@@ -49,25 +49,35 @@ public sealed class StandaloneTests
     {
         var target = Plan().Targets.First();
         Assert.Equal(StandaloneCoincidenceKind.CreationCandidate,
-            StandaloneCoincidence.Classify(target, Observation(target, false, false)).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, false, false)).Kind);
         Assert.Equal(StandaloneCoincidenceKind.MissingIisSite,
-            StandaloneCoincidence.Classify(target, Observation(target, false, true)).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, false, true)).Kind);
         Assert.Equal(StandaloneCoincidenceKind.MissingDeploymentDirectory,
-            StandaloneCoincidence.Classify(target, Observation(target, true, false)).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, false)).Kind);
         var installed = new InstalledVersionObservation(1, target.Owner.Source.Repository.Value,
             "v0.1", A, "example/composition", "v0.1", true);
         Assert.Equal(StandaloneCoincidenceKind.ExistingInstallationCandidate,
-            StandaloneCoincidence.Classify(target, Observation(target, true, true, manifest: installed)).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, true, manifest: installed)).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, Observation(target, true, true, physicalPath: @"D:\Other", manifest: installed)).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, true, physicalPath: @"D:\Other", manifest: installed)).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, Observation(target, true, true)).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, true)).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, Observation(target, true, true,
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, true,
                 manifest: installed with { Repository = "example/unrelated" })).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, Observation(target, true, true,
+            StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, true,
                 manifest: installed with { InstallationVerified = false })).Kind);
+        foreach (var falseManifest in new[]
+        {
+            installed with { Version = "v0.3" },
+            installed with { Commit = B },
+            installed with { Composition = "example/other" },
+            installed with { CompositionTag = "v0.2" }
+        })
+            Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+                StandaloneCoincidence.Classify(Plan(), target,
+                    Observation(target, true, true, manifest: falseManifest)).Kind);
     }
 
 
@@ -86,7 +96,7 @@ public sealed class StandaloneTests
             Linked = linked
         };
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, observation).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, observation).Kind);
     }
 
     [Fact]
@@ -98,14 +108,14 @@ public sealed class StandaloneTests
             "example/composition", "v0.1", true);
         var observation = Observation(target, true, true, manifest: manifest);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, observation with { BindingMatches = false }).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, observation with { BindingMatches = false }).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, observation with
+            StandaloneCoincidence.Classify(Plan(), target, observation with
             {
                 InstalledVersion = manifest with { SchemaVersion = 99 }
             }).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
-            StandaloneCoincidence.Classify(target, observation with { ManifestError = "invalid JSON" }).Kind);
+            StandaloneCoincidence.Classify(Plan(), target, observation with { ManifestError = "invalid JSON" }).Kind);
     }
 
     [Fact]
