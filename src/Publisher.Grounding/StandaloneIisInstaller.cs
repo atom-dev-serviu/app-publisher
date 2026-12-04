@@ -12,7 +12,8 @@ namespace Publisher.Grounding;
 // provisioning. Every uncertain effect is journaled and never auto-rolled back.
 public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
-    Func<PreparationWorkspaceRegistry>? createRegistry = null)
+    Func<PreparationWorkspaceRegistry>? createRegistry = null,
+    Action<string>? syntheticIisDiagnostic = null)
 {
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
@@ -164,19 +165,20 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
         }
     }
 
-    private static void Provision(StandaloneInstallationPlan plan)
+    private void Provision(StandaloneInstallationPlan plan)
     {
         var sites = plan.Targets.Select(t => new StandaloneProvisionSite(t.SiteName,
             t.Pool.Value, t.Destination.Value, new Uri(t.Address.Value).Port)).ToArray();
         var body = JsonSerializer.Serialize(new StandaloneProvisionInput(plan.Root.Value,
             plan.HttpsCertificate.Match<string?>(Some: c => c.Value, None: () => null), sites),
             PublisherIisJson.Default.StandaloneProvisionInput);
-        var output = RunEmbeddedPowerShell("Publisher.Grounding.ProvisionStandaloneIis.ps1", body);
+        var output = RunEmbeddedPowerShell("Publisher.Grounding.ProvisionStandaloneIis.ps1", body, syntheticIisDiagnostic);
         if (output != "STANDALONE_IIS_CREATED")
             throw new IOException("IIS provisioning did not produce confirmed success evidence.");
     }
 
-    private static string RunEmbeddedPowerShell(string resource, string input)
+    private static string RunEmbeddedPowerShell(string resource, string input,
+        Action<string>? fixtureDiagnostic)
     {
         using var stream = typeof(StandaloneIisInstaller).Assembly.GetManifestResourceStream(resource)
             ?? throw new IOException("Embedded standalone IIS provisioner is missing.");
@@ -199,11 +201,23 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
         process.StandardInput.Write(input);
         process.StandardInput.Close();
         if (!process.WaitForExit(120_000))
+        {
+            try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
             throw new TimeoutException("IIS provisioning is still in an uncertain state. Do not retry.");
+        }
         var result = stdout.GetAwaiter().GetResult().Trim();
-        _ = stderr.GetAwaiter().GetResult();
+        var safeOnlyInProduction = stderr.GetAwaiter().GetResult();
         if (process.ExitCode != 0)
+        {
+            // Only a disposable synthetic CI fixture can receive raw stderr.
+            // Production callers never pass this callback; the outward error
+            // remains a fixed string that cannot contain application secrets.
+            if (fixtureDiagnostic is not null &&
+                Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true" &&
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                fixtureDiagnostic(safeOnlyInProduction);
             throw new IOException("Standalone IIS provisioning failed. No automatic cleanup.");
+        }
         return result;
     }
 
@@ -222,7 +236,10 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(30_000))
+        {
+            try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
             throw new TimeoutException("IIS startup outcome is uncertain.");
+        }
         _ = stdout.GetAwaiter().GetResult();
         _ = stderr.GetAwaiter().GetResult();
         if (process.ExitCode != 0)
