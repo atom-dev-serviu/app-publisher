@@ -16,9 +16,24 @@ try {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     $isElevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $module = Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
-    $moduleAvailable = Test-Path -LiteralPath $module -PathType Leaf
     $server = [Microsoft.Web.Administration.ServerManager]::new()
     try {
+        # A DLL on disk is insufficient: require ANCM V2 in IIS globalModules.
+        $moduleAvailable = $false
+        $globalModules = $server.GetApplicationHostConfiguration().GetSection('system.webServer/globalModules').GetCollection()
+        $ancmRegistrations = @($globalModules | Where-Object {
+            [string]$_.Attributes['name'].Value -eq 'AspNetCoreModuleV2'
+        })
+        if ($ancmRegistrations.Count -eq 1) {
+            $image = [Environment]::ExpandEnvironmentVariables([string]$ancmRegistrations[0].Attributes['image'].Value)
+            if ($image -match '^[A-Za-z]:\\' -and -not $image.Contains('%')) {
+                $moduleAvailable = (Test-Path -LiteralPath $image -PathType Leaf) -and
+                    (Test-Path -LiteralPath $module -PathType Leaf) -and
+                    ([IO.Path]::GetFullPath($image) -ieq [IO.Path]::GetFullPath($module))
+            }
+        }
+        $redirection = $server.GetRedirectionConfiguration().GetSection('configurationRedirection')
+        $localIis = -not [bool]$redirection.Attributes['enabled'].Value
         $targets = @()
         $listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port })
         $allApps = @($server.Sites | ForEach-Object { $_.Applications })
@@ -56,7 +71,23 @@ try {
             $dedicated = $false
             $bindingMatches = $false
             $noForeign = $false
+            $siteAutoStart = $false
+            $poolAutoStart = $false
+            $siteStarted = $false
+            $poolStarted = $false
+            $poolConfigurationMatches = $false
             if ($siteExists) {
+                $siteAutoStart = [bool]$site.ServerAutoStart
+                $siteStarted = $site.State.ToString() -eq 'Started'
+                $ownPool = $server.ApplicationPools[$name]
+                if ($null -ne $ownPool) {
+                    $poolAutoStart = [bool]$ownPool.AutoStart
+                    $poolStarted = $ownPool.State.ToString() -eq 'Started'
+                    $poolConfigurationMatches = [string]$ownPool.ManagedRuntimeVersion -eq '' -and
+                        $ownPool.ManagedPipelineMode.ToString() -eq 'Integrated' -and
+                        -not [bool]$ownPool.Enable32BitAppOnWin64 -and
+                        $ownPool.ProcessModel.IdentityType.ToString() -eq 'ApplicationPoolIdentity'
+                }
                 $rootApp = $site.Applications['/']
                 if ($null -ne $rootApp) {
                     $pool = [string]$rootApp.ApplicationPoolName
@@ -162,11 +193,16 @@ try {
                 PortAvailable = ($ports -notcontains $port) -and ($listeners -notcontains $port)
                 InstalledVersion = $manifest
                 ManifestError = $manifestError
+                SiteAutoStart = $siteAutoStart
+                PoolAutoStart = $poolAutoStart
+                SiteStarted = $siteStarted
+                PoolStarted = $poolStarted
+                PoolConfigurationMatches = $poolConfigurationMatches
             }
         }
         [ordered]@{
             Targets = @($targets)
-            IisAvailable = $true
+            IisAvailable = $localIis
             DotnetSdkAvailable = $hasSdk
             HostingRuntimeAvailable = $hasRuntime
             IsElevated = $isElevated

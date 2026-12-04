@@ -1,41 +1,46 @@
-# App Publisher Standalone — implementation checkpoint
+# App Publisher Standalone — checkpoint de implementación
 
-Status: **incremental, read-only preview**. This document describes the actual implementation on the PR branch, not a claim of complete initial installation.
+**Fecha:** 2026-12-04  
+**Rama:** `feat/standalone-composition-installation`  
+**PR:** https://github.com/atom-dev-serviu/app-publisher/pull/9 (draft)
 
-## Boundary
+## Estado alcanzado
 
-The new path uses neither a registered \`Profile\` nor a persisted binding registry. The composition repository and tag are resolved by \`InspectCompositionSource\`, including pinned source observations. \`StandaloneInstallationPlan\` derives each IIS site/pool and physical directory from the verified owning participant repository short name. Operator parameters are \`Environment\`, \`--root\`, \`--first-port\`, optional \`--github-gcm\`, and optional localhost HTTPS certificate thumbprint.
+El flujo `install` es independiente de Profiles y de las vinculaciones persistidas del publicador anterior. Resuelve una **Composition identificada por repositorio y tag**, incluyendo los commits anclados de los participantes, observa IIS y deriva una instalación por nombre corto de repositorio propietario.
 
-\`\`\`powershell
-.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root "D:\Serviu\Publishing" --first-port 45100 --github-gcm
-\`\`\`
+Hay dos modos:
 
-The \`install\` command currently **previews only**. It does not accept \`--apply\`. Do not use the preview as evidence that an installation was performed or that the host is safe for publication.
+- Sin `--apply`: **preview sin mutaciones**, con clasificación por target.
+- Con `--apply`: creación inicial autorizada exclusivamente si todos los destinos son nuevos. Prepara artefactos, crea IIS en estado detenido, solicita configuración, verifica salud, habilita inicio automático, emite manifiestos vinculados a un journal y comprueba la instalación final.
 
-## Read-only evidence
+El E2E de GitHub Actions sobre un Windows desechable validó la instalación completa a partir de repositorios Git sintéticos el **4 de diciembre de 2026** (run 47321725095, 16/16 tests, ejecutable de archivo único). La revisión actual agrega verificación del inicio automático, registro real del módulo IIS y bloqueo de snapshots interrumpidos; **no atribuir éxito a estos cambios nuevos hasta una nueva ejecución completa**.
 
-\`StandaloneIisInspector\` invokes an embedded, fixed PowerShell script, inspects IIS configuration and physical directories, and parses the installed version manifest if one exists. \`StandaloneCoincidence\` classifies:
+## Autoridades y límites
 
-| IIS site | Directory | Classification | Action |
-|---|---|---|---|
-| Absent | Absent | \`CreationCandidate\` | Candidate only |
-| Present | Present, matching authoritative evidence | \`ExistingInstallationCandidate\` | Recognize, never update |
-| Absent | Present | \`MissingIisSite\` | Reject |
-| Present | Absent | \`MissingDeploymentDirectory\` | Reject |
-| Present | Present but inconsistent | \`FalseCoincidence\` | Reject |
+- **Código:** Composition versionada, AppHost y gitlinks; los sitios, pools y rutas se derivan de los propietarios verificables.
+- **Operación:** entorno, raíz, puerto inicial, acceso GitHub y certificado HTTPS opcional aportados por el operador.
+- **Evidencia:** IIS, filesystem, manifiestos `publisher.manifest.json` y `ROOT\.publisher\attempts`.
+- **Prohibido:** adoptar un destino solamente por su nombre, actualizar instalaciones existentes, reemplazar sitios/pools de terceros, ejecutar rollback automático o inferir que un manifiesto sin journal exitoso representa una instalación íntegra.
+- **Red:** bindings iniciales en loopback `127.0.0.1`; no exposición de dominio externo, firewall o reverse proxy.
+- **Persistencia tras reinicio:** tras comprobar salud, se habilitan `Site.ServerAutoStart` y `ApplicationPool.AutoStart`. Esto configura el inicio automático de **IIS**; no equivale a probar un reinicio físico de Windows ni a activar `AlwaysRunning` / `preloadEnabled`.
 
-A site name is not proof of installation identity. Existing installations require matching IIS physical path, dedicated pool, bindings, no foreign applications, and a readable schema-versioned, installation-verified manifest for the correct owning repository. The existing-version recognition is **not** a cryptographic proof of directory contents.
+## Estados de coincidencia
 
-## Source of authority and outstanding work
+| IIS | Carpeta | Resultado |
+| --- | --- | --- |
+| No existe | No existe | `CreationCandidate` (solo candidato, sujeto a preflight) |
+| Existe | Existe y coincide con evidencia verificable | `ExistingInstallationCandidate` (sin actualización) |
+| No existe | Existe | `MissingIisSite` (rechazar) |
+| Existe | No existe | `MissingDeploymentDirectory` (rechazar) |
+| Inconsistente o vinculado | Cualquier | `FalseCoincidence` (rechazar) |
 
-Composition and participant gitlinks determine artifact identity and topology. IIS and the filesystem provide installation evidence. Manifests will record version/provenance, but no installation manifests are written by the preview. The journal remains a separate required future implementation at \`ROOT\.publisher\attempts\`, outside served directories.
+Para reconocer una instalación previa se exigen identidad del participante, versión y commit exactos, Composition y tag, topología y configuración IIS esperada, y `attemptId` con journal terminal `Succeeded`. **No es un hash criptográfico de todo el contenido instalado**, ni una garantía de salud permanente.
 
-Incomplete implementation tasks:
+## Evidencia, pruebas y aspectos pendientes
 
-1. Standalone initial provisioning after fresh preflight with a durable journal and exclusive admission.
-2. Reproducible artifact staging, environment configuration handoff, final health verification, and verified installed version manifests.
-3. Tests for interruption, restart, concurrency, certificate usage, resource ownership and manifest integrity.
-4. Real Windows/IIS E2E of the complete standalone installation path, CI results, reviewed downloadable executable.
-5. Explicit non-loopback binding/hostname strategy where independently required; initial preview is loopback only.
+- Suite separada: `tests/Publisher.StandaloneTests`. La CI del flujo anterior no bloquea Standalone.
+- E2E IIS sintético: crea un proyecto web y una Composition con gitlink, prueba directorio ocupado, `--apply` a través de Work/Grounding, manifiesto, journal y rechazo de repetición.
+- Pendiente: validar el nuevo flujo de arranque automático y los controles de interrupción con CI, probar HTTPS con certificado local confiable, reinicio efectivo de Windows/IIS en laboratorio y revisión operacional previa a usarlo en Serviu.
+- **No se ha publicado en los servidores de Serviu, ni se ha fusionado a main.**
 
-Existing \`profile\`, \`lab bootstrap\` and \`publish\` commands have not been migrated or removed. The legacy PR #8 is independent. No Serviu IIS server, database, certificate store or production settings should be altered by this branch.
+Guía operativa: [standalone-installation-runbook.md](standalone-installation-runbook.md).

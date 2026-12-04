@@ -10,7 +10,9 @@ public sealed record InstalledVersionObservation(int SchemaVersion, string Repos
 public sealed record StandaloneTargetObservation(string SiteName, bool SiteExists,
     bool DirectoryExists, string? IisPhysicalPath, string? IisPool, bool DedicatedPool,
     bool BindingMatches, bool NoForeignApplications, bool Linked, bool PoolNameConflict,
-    bool PortAvailable, InstalledVersionObservation? InstalledVersion, string? ManifestError);
+    bool PortAvailable, InstalledVersionObservation? InstalledVersion, string? ManifestError,
+    bool SiteAutoStart = false, bool PoolAutoStart = false, bool SiteStarted = false,
+    bool PoolStarted = false, bool PoolConfigurationMatches = false);
 
 public sealed record StandaloneIisObservation(ImmutableArray<StandaloneTargetObservation> Targets,
     bool IisAvailable, bool DotnetSdkAvailable, bool HostingRuntimeAvailable,

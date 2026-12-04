@@ -20,7 +20,7 @@ jobs:
       - name: Validate standalone IIS PowerShell syntax
         shell: powershell
         run: |
-          foreach ($name in @('ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1')) {
+          foreach ($name in @('ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1', 'FinalizeStandaloneIis.ps1')) {
             $path = Join-Path 'src/Publisher.Grounding' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Standalone resource missing: $name" }
             $tokens = $null

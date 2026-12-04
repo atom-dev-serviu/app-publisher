@@ -31,7 +31,10 @@ public sealed class StandaloneTests
         bool site, bool directory, string? physicalPath = null, InstalledVersionObservation? manifest = null) =>
         new(target.SiteName, site, directory, physicalPath ?? target.Destination.Value,
             target.Pool.Value, true, true, true, false, false, true,
-            manifest, null);
+            manifest, null,
+            SiteAutoStart: site && directory, PoolAutoStart: site && directory,
+            SiteStarted: site && directory, PoolStarted: site && directory,
+            PoolConfigurationMatches: site && directory);
 
     [Fact]
     public void Profile_free_targets_derive_repository_names_and_directories()
@@ -112,6 +115,12 @@ public sealed class StandaloneTests
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
             StandaloneCoincidence.Classify(Plan(), target, observation with { BindingMatches = false }).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(Plan(), target, observation with { SiteAutoStart = false }).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(Plan(), target, observation with { PoolAutoStart = false }).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(Plan(), target, observation with { PoolConfigurationMatches = false }).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
             StandaloneCoincidence.Classify(Plan(), target, observation with
             {
                 InstalledVersion = manifest with { SchemaVersion = 99 }
@@ -127,11 +136,13 @@ public sealed class StandaloneTests
             .Assembly.GetManifestResourceNames();
         Assert.Contains("Publisher.Grounding.ObserveStandaloneIis.ps1", resources);
         Assert.Contains("Publisher.Grounding.ProvisionStandaloneIis.ps1", resources);
+        Assert.Contains("Publisher.Grounding.FinalizeStandaloneIis.ps1", resources);
     }
 
     [Theory]
     [InlineData("ObserveStandaloneIis")]
     [InlineData("ProvisionStandaloneIis")]
+    [InlineData("FinalizeStandaloneIis")]
     public void IIS_scripts_only_use_path_APIs_available_in_Windows_PowerShell_5_1(string scriptName)
     {
         var assembly = typeof(Publisher.Grounding.StandaloneIisInspector).Assembly;

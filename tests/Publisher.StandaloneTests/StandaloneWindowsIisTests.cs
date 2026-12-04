@@ -112,7 +112,13 @@ public sealed class StandaloneWindowsIisTests
             var existing = Ok(StandaloneCoincidence.Transform(new(plan, installed)));
             Assert.Equal(StandaloneCoincidenceKind.ExistingInstallationCandidate,
                 Assert.Single(existing.Items).Kind);
-            var provenance = Assert.Single(installed.Targets).InstalledVersion;
+            var installedTarget = Assert.Single(installed.Targets);
+            Assert.True(installedTarget.SiteAutoStart);
+            Assert.True(installedTarget.PoolAutoStart);
+            Assert.True(installedTarget.SiteStarted);
+            Assert.True(installedTarget.PoolStarted);
+            Assert.True(installedTarget.PoolConfigurationMatches);
+            var provenance = installedTarget.InstalledVersion;
             Assert.NotNull(provenance);
             Assert.Equal(participantCommit, provenance.Commit);
             Assert.Equal(participantRepository, provenance.Repository);
@@ -132,6 +138,19 @@ public sealed class StandaloneWindowsIisTests
             // No subsequent apply may treat an existing site as a fresh target.
             Assert.True(action.Run(execution).IsFail);
             Assert.Equal(1, ownerConfirmations);
+            Assert.True(File.Exists(journal));
+
+            // Independently verify admission: an orphaned snapshot or a
+            // second nonterminal attempt must stop all subsequent installs.
+            var attemptsRoot = Path.GetDirectoryName(journal)!;
+            var orphan = Path.Combine(attemptsRoot, ".interrupted.tmp");
+            File.WriteAllText(orphan, "interrupted");
+            try { Assert.Throws<IOException>(() => StandalonePublicationJournal.Open(plan)); }
+            finally { File.Delete(orphan); }
+            var unresolved = Path.Combine(attemptsRoot, "attempt-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(unresolved, "{\"schemaVersion\":1,\"events\":[{\"phase\":\"ProvisioningStarted\"}]}");
+            try { Assert.Throws<IOException>(() => StandalonePublicationJournal.Open(plan)); }
+            finally { File.Delete(unresolved); }
             Assert.True(File.Exists(journal));
         }
         catch (Exception failure)

@@ -64,7 +64,8 @@ public sealed record StandaloneCoincidence : DiscreteSpace<StandaloneCoincidence
         if (observed.Linked || observed.IisPhysicalPath is null ||
             !observed.IisPhysicalPath.Equals(target.Destination.Value, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(observed.IisPool, target.Pool.Value, StringComparison.OrdinalIgnoreCase) ||
-            !observed.DedicatedPool || !observed.NoForeignApplications || !observed.BindingMatches)
+            !observed.DedicatedPool || !observed.NoForeignApplications || !observed.BindingMatches ||
+            !observed.PoolConfigurationMatches || !observed.SiteAutoStart || !observed.PoolAutoStart)
             return new(target, StandaloneCoincidenceKind.FalseCoincidence,
                 "IIS path, pool, virtual applications or bindings conflict with the expected target.");
         if (observed.InstalledVersion is null || observed.ManifestError is not null ||

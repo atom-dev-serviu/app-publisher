@@ -42,6 +42,19 @@ internal sealed class StandalonePublicationJournal : IDisposable
         try
         {
             lockStream = new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            // A leftover temp snapshot or unknown entry may indicate an
+            // interrupted/foreign write. Never silently ignore either.
+            foreach (var entry in Directory.EnumerateFileSystemEntries(journal))
+            {
+                var name = Path.GetFileName(entry);
+                if (name.Equals(".apply.lock", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.StartsWith("attempt-", StringComparison.Ordinal) ||
+                    !name.EndsWith(".json", StringComparison.Ordinal) ||
+                    name.Length != "attempt-".Length + 32 + ".json".Length ||
+                    !name.AsSpan("attempt-".Length, 32).ToString().All(Uri.IsHexDigit) ||
+                    !File.Exists(entry))
+                    throw new IOException("Unexpected or incomplete standalone journal entry blocks new installation.");
+            }
             foreach (var existing in Directory.EnumerateFiles(journal, "attempt-*.json"))
             {
                 if ((File.GetAttributes(existing) & FileAttributes.ReparsePoint) != 0)
@@ -73,7 +86,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
         if (string.IsNullOrWhiteSpace(phase) || (target is not null &&
             !plan.Targets.Any(t => t.SiteName == target)))
             throw new ArgumentException("Invalid publication phase or target.");
-        events.Add((DateTimeOffset.UtcNow, phase, target));
+        var next = (At: DateTimeOffset.UtcNow, Phase: phase, Target: target);
         var temp = Path.Combine(Path.GetDirectoryName(path)!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -102,7 +115,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
                     }
                     writer.WriteEndArray();
                     writer.WriteStartArray("events");
-                    foreach (var e in events)
+                    foreach (var e in events.Append(next))
                     {
                         writer.WriteStartObject();
                         writer.WriteString("at", e.At);
@@ -117,6 +130,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temp, path, overwrite: true);
+            events.Add(next);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

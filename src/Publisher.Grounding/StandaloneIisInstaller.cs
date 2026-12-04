@@ -99,6 +99,15 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             }
             foreach (var target in plan.Targets) VerifyHealth(target);
 
+            // Setup keeps both objects stopped until owner confirmation.
+            // Persist automatic IIS restart only once health has passed.
+            journal.Record("AutoStartFinalizationStarted");
+            FinalizeAutoStart(plan);
+            journal.Record("AutoStartFinalized");
+            RequireFinalized(plan);
+            foreach (var target in plan.Targets) VerifyHealth(target);
+            journal.Record("AutoStartVerified");
+
             // Only publish installed provenance after all Hosting health
             // checks have passed, not after bytes were copied.
             journal.Record("ManifestWriting");
@@ -160,9 +169,41 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
                 !observed.DedicatedPool || !observed.NoForeignApplications || !observed.BindingMatches ||
                 !string.Equals(observed.IisPhysicalPath, target.Destination.Value, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(observed.IisPool, target.Pool.Value, StringComparison.OrdinalIgnoreCase) ||
-                Directory.EnumerateFileSystemEntries(target.Destination.Value).Any())
+                Directory.EnumerateFileSystemEntries(target.Destination.Value).Any() ||
+                !observed.PoolConfigurationMatches || observed.SiteAutoStart || observed.PoolAutoStart ||
+                observed.SiteStarted || observed.PoolStarted)
                 throw new IOException("New IIS provisioning did not yield the expected stopped, empty, isolated destinations.");
         }
+    }
+
+    private static void RequireFinalized(StandaloneInstallationPlan plan)
+    {
+        var current = new StandaloneIisInspector().Observe(plan).Run();
+        foreach (var target in plan.Targets)
+        {
+            var observed = current.Targets.Single(t => t.SiteName == target.SiteName);
+            if (!observed.SiteExists || !observed.DirectoryExists || observed.Linked ||
+                !observed.DedicatedPool || !observed.NoForeignApplications || !observed.BindingMatches ||
+                !observed.PoolConfigurationMatches || !observed.SiteAutoStart || !observed.PoolAutoStart ||
+                !observed.SiteStarted || !observed.PoolStarted ||
+                !string.Equals(observed.IisPhysicalPath, target.Destination.Value,
+                    StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(observed.IisPool, target.Pool.Value, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("IIS boot persistence was not verified for the owned started site and pool.");
+        }
+    }
+
+    private void FinalizeAutoStart(StandaloneInstallationPlan plan)
+    {
+        var request = new StandaloneIisInput(plan.Root.Value,
+            plan.Targets.Select(t => new StandaloneIisTargetInput(t.SiteName,
+                t.Destination.Value, new Uri(t.Address.Value).Port, new Uri(t.Address.Value).Scheme,
+                plan.HttpsCertificate.Match<string?>(Some: c => c.Value, None: () => null))).ToArray());
+        var input = JsonSerializer.Serialize(request, PublisherIisJson.Default.StandaloneIisInput);
+        var output = RunEmbeddedPowerShell("Publisher.Grounding.FinalizeStandaloneIis.ps1",
+            input, syntheticIisDiagnostic);
+        if (output != "STANDALONE_IIS_AUTOSTART_ENABLED")
+            throw new IOException("IIS startup persistence has no verified completion evidence.");
     }
 
     private void Provision(StandaloneInstallationPlan plan)
