@@ -1,0 +1,131 @@
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    $dll = Join-Path $env:windir 'System32\inetsrv\Microsoft.Web.Administration.dll'
+    if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'IIS management components are unavailable.' }
+    Add-Type -Path $dll
+    $inputPlan = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    $server = [Microsoft.Web.Administration.ServerManager]::new()
+    try {
+        $targets = @()
+        $listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port })
+        $allApps = @($server.Sites | ForEach-Object { $_.Applications })
+        $ports = @()
+        foreach ($otherSite in $server.Sites) {
+            foreach ($binding in $otherSite.Bindings) {
+                if ($binding.Protocol -notin @('http', 'https')) { continue }
+                if ($binding.BindingInformation -match ':(\d+):[^:]*$') { $ports += [int]$Matches[1] }
+                else { throw 'An existing IIS binding could not be interpreted safely.' }
+            }
+        }
+        foreach ($request in @($inputPlan.Targets)) {
+            $name = [string]$request.SiteName
+            $expected = [IO.Path]::GetFullPath([string]$request.Path).TrimEnd('\')
+            $port = [int]$request.Port
+            $scheme = [string]$request.Scheme
+            if ($name -notmatch '^[a-z0-9-]{1,64}$' -or $scheme -notin @('http','https') -or
+                $port -lt 1024 -or $port -gt 65535) { throw 'Invalid standalone observation target.' }
+            $site = $server.Sites[$name]
+            $siteExists = $null -ne $site
+            $directoryExists = Test-Path -LiteralPath $expected -PathType Container
+            $linked = $false
+            $ancestor = [IO.DirectoryInfo]::new($expected)
+            while ($null -ne $ancestor) {
+                if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    $linked = $true
+                }
+                $ancestor = $ancestor.Parent
+            }
+            $pool = $null
+            $physical = $null
+            $dedicated = $false
+            $bindingMatches = $false
+            $noForeign = $false
+            if ($siteExists) {
+                $rootApp = $site.Applications['/']
+                if ($null -ne $rootApp) {
+                    $pool = [string]$rootApp.ApplicationPoolName
+                    $rootVdir = $rootApp.VirtualDirectories['/']
+                    if ($null -ne $rootVdir) {
+                        $expanded = [Environment]::ExpandEnvironmentVariables([string]$rootVdir.PhysicalPath)
+                        if ([IO.Path]::IsPathFullyQualified($expanded) -and -not $expanded.Contains('%')) {
+                            $physical = [IO.Path]::GetFullPath($expanded).TrimEnd('\')
+                        }
+                    }
+                    $dedicated = $null -ne $server.ApplicationPools[$name] -and
+                        $pool -eq $name -and
+                        @($allApps | Where-Object { $_.ApplicationPoolName -eq $name }).Count -eq 1
+                    $noForeign = $site.Applications.Count -eq 1 -and $rootApp.VirtualDirectories.Count -eq 1
+                }
+                $bindingMatches = $site.Bindings.Count -eq 1 -and
+                    $site.Bindings[0].Protocol -eq $scheme -and
+                    $site.Bindings[0].BindingInformation -eq ('127.0.0.1:{0}:' -f $port)
+                if ($bindingMatches -and $scheme -eq 'https') {
+                    $thumbprint = [string]$request.CertificateThumbprint
+                    $actual = [BitConverter]::ToString($site.Bindings[0].CertificateHash).Replace('-','')
+                    $bindingMatches = $thumbprint -match '^[0-9A-F]{40}$' -and
+                        $site.Bindings[0].CertificateStoreName -eq 'My' -and
+                        [int]$site.Bindings[0].SslFlags -eq 0 -and $actual -eq $thumbprint
+                }
+            }
+            $manifest = $null
+            $manifestError = $null
+            if ($directoryExists -and -not $linked) {
+                $filename = Join-Path $expected 'publisher.manifest.json'
+                if (-not (Test-Path -LiteralPath $filename -PathType Leaf)) {
+                    $manifestError = 'Missing installation manifest'
+                } else {
+                    try {
+                        $item = Get-Item -LiteralPath $filename
+                        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 16384) {
+                            throw 'Invalid manifest file'
+                        }
+                        $data = Get-Content -LiteralPath $filename -Raw -Encoding UTF8 | ConvertFrom-Json
+                        if ($data.schemaVersion -ne 1 -or
+                            [string]$data.repository -notmatch '^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$' -or
+                            [string]$data.commit -notmatch '^[a-fA-F0-9]{40}$' -or
+                            [string]$data.version -notmatch '^v[0-9]+' -or
+                            [string]$data.source.composition -notmatch '^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$' -or
+                            [string]$data.source.tag -notmatch '^v[0-9]+') {
+                            throw 'Invalid manifest contract'
+                        }
+                        $manifest = [ordered]@{
+                            SchemaVersion = 1
+                            Repository = [string]$data.repository
+                            Version = [string]$data.version
+                            Commit = [string]$data.commit
+                            Composition = [string]$data.source.composition
+                            CompositionTag = [string]$data.source.tag
+                            InstallationVerified = $data.installationVerified -eq $true
+                        }
+                    } catch { $manifestError = 'Invalid installation manifest' }
+                }
+            }
+            $targets += [ordered]@{
+                SiteName = $name
+                SiteExists = $siteExists
+                DirectoryExists = $directoryExists
+                IisPhysicalPath = $physical
+                IisPool = $pool
+                DedicatedPool = $dedicated
+                BindingMatches = $bindingMatches
+                NoForeignApplications = $noForeign
+                Linked = $linked
+                PoolNameConflict = $null -ne $server.ApplicationPools[$name] -and -not $siteExists
+                PortAvailable = ($ports -notcontains $port) -and ($listeners -notcontains $port)
+                InstalledVersion = $manifest
+                ManifestError = $manifestError
+            }
+        }
+        [ordered]@{
+            Targets = @($targets)
+            IisAvailable = $true
+            DotnetSdkAvailable = $true
+            HostingRuntimeAvailable = $true
+        } | ConvertTo-Json -Depth 6 -Compress
+    } finally { $server.Dispose() }
+} catch {
+    # Never forward arbitrary IIS or manifest content into diagnostic output.
+    [Console]::Error.WriteLine('Standalone IIS observation failed.')
+    exit 1
+}
