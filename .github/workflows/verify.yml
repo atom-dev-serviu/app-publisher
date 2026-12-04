@@ -42,7 +42,7 @@ jobs:
         id: hosting-bundle-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}\\dotnet-hosting-10.0.15-win.exe
+          path: ${{ runner.temp }}/dotnet-hosting-10.0.15-win.exe
           key: standalone-hosting-10.0.15-win-sha512-48dd82516cae
       - name: Real IIS Standalone end-to-end installation on disposable Windows runner
         shell: powershell
@@ -51,7 +51,7 @@ jobs:
         if: always() && steps.hosting-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}\\dotnet-hosting-10.0.15-win.exe
+          path: ${{ runner.temp }}/dotnet-hosting-10.0.15-win.exe
           key: standalone-hosting-10.0.15-win-sha512-48dd82516cae
       - name: Publish framework-dependent Standalone CLI
         run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
