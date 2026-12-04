@@ -168,6 +168,12 @@ try {
 } catch {
     # A failure could have happened after IIS commit. Preserve actual state.
     [Console]::Error.WriteLine('Standalone IIS provisioning failed at ' + $stage)
+    if ($env:GITHUB_ACTIONS -eq 'true' -and
+        $env:APP_PUBLISHER_TEST_IIS_EXECUTION -eq 'true') {
+        # Only our disposable synthetic fixture captures these details through
+        # an injected test sink. Production never forwards raw exceptions.
+        [Console]::Error.WriteLine('Synthetic fixture detail: ' + $_.Exception.ToString())
+    }
     exit 1
 } finally {
     if ($null -ne $manager) { $manager.Dispose() }
