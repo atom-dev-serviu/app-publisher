@@ -123,8 +123,9 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
     private static void RequireCleanCandidate(StandaloneInstallationPlan plan)
     {
         var observation = new StandaloneIisInspector().Observe(plan).Run();
-        if (!observation.DotnetSdkAvailable || !observation.HostingRuntimeAvailable)
-            throw new IOException("The host lacks an observed .NET SDK or ASP.NET Core 10 runtime.");
+        if (!observation.IsElevated || !observation.AspNetCoreModuleAvailable ||
+            !observation.DotnetSdkAvailable || !observation.HostingRuntimeAvailable)
+            throw new IOException("Standalone installation requires an elevated Windows host with the .NET SDK, ASP.NET Core 10 runtime and IIS ASP.NET Core Module.");
         var match = Require(StandaloneCoincidence.Transform(new(plan, observation)));
         if (!match.AllCreation)
             throw new IOException("One or more targets are not safe new-creation candidates.");
