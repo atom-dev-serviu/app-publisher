@@ -96,13 +96,16 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             // checks have passed, not after bytes were copied.
             journal.Record("ManifestWriting");
             foreach (var target in plan.Targets)
-                WriteInstalledManifest(plan, target);
-            RequireVerifiedInstallation(plan);
+                WriteInstalledManifest(plan, target, journal.Id);
+            RequireWrittenManifests(plan, journal.Id);
 
             journal.Record("WorkspaceCleanupStarted");
             registry.DeleteOwnedWorkspaces();
             journal.Record("WorkspaceCleanupVerified");
+            // This is the commit point for installation evidence. A manifest
+            // without this terminal journal event must remain unrecognized.
             journal.Record("Succeeded");
+            RequireVerifiedInstallation(plan, journal.Id);
             return journal.Id;
         }
         catch (Exception)
@@ -232,7 +235,7 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
     }
 
     private static void WriteInstalledManifest(StandaloneInstallationPlan plan,
-        StandaloneInstallationPlan.Target target)
+        StandaloneInstallationPlan.Target target, Guid attemptId)
     {
         var path = Path.Combine(target.Destination.Value, "publisher.manifest.json");
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -240,6 +243,7 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
         {
             json.WriteStartObject();
             json.WriteNumber("schemaVersion", 1);
+            json.WriteString("attemptId", attemptId.ToString("N"));
             json.WriteString("repository", target.Owner.Source.Repository.Value);
             json.WriteString("version", target.Owner.Tag.Value);
             json.WriteString("commit", target.Owner.Source.Commit.Value);
@@ -254,7 +258,35 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
         stream.Flush(flushToDisk: true);
     }
 
-    private static void RequireVerifiedInstallation(StandaloneInstallationPlan plan)
+    private static void RequireWrittenManifests(StandaloneInstallationPlan plan, Guid attemptId)
+    {
+        // Inspect each newly created manifest before committing the journal.
+        // The IIS observer will intentionally refuse to recognize these
+        // manifests until the Succeeded event has been durably recorded.
+        foreach (var target in plan.Targets)
+        {
+            var path = Path.Combine(target.Destination.Value, "publisher.manifest.json");
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                new FileInfo(path).Length > 16384)
+                throw new IOException("New installation manifest is absent or not a regular bounded file.");
+            using var data = JsonDocument.Parse(File.ReadAllBytes(path));
+            var record = data.RootElement;
+            if (record.GetProperty("schemaVersion").GetInt32() != 1 ||
+                record.GetProperty("attemptId").GetString() != attemptId.ToString("N") ||
+                record.GetProperty("repository").GetString() != target.Owner.Source.Repository.Value ||
+                record.GetProperty("version").GetString() != target.Owner.Tag.Value ||
+                record.GetProperty("commit").GetString() != target.Owner.Source.Commit.Value ||
+                record.GetProperty("source").GetProperty("composition").GetString() !=
+                    plan.Composition.Version.Repository.Value ||
+                record.GetProperty("source").GetProperty("tag").GetString() !=
+                    plan.Composition.Version.Tag.Value ||
+                record.GetProperty("installationVerified").GetBoolean() != true)
+                throw new IOException("New installation manifest provenance does not match the accepted source.");
+            VerifyHealth(target);
+        }
+    }
+
+    private static void RequireVerifiedInstallation(StandaloneInstallationPlan plan, Guid attemptId)
     {
         var current = new StandaloneIisInspector().Observe(plan).Run();
         var classified = Require(StandaloneCoincidence.Transform(new(plan, current)));
@@ -266,7 +298,8 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             if (manifest is null || manifest.Commit != target.Owner.Source.Commit.Value ||
                 manifest.Version != target.Owner.Tag.Value ||
                 manifest.Composition != plan.Composition.Version.Repository.Value ||
-                manifest.CompositionTag != plan.Composition.Version.Tag.Value)
+                manifest.CompositionTag != plan.Composition.Version.Tag.Value ||
+                !string.Equals(manifest.AttemptId, attemptId.ToString("N"), StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Installed version provenance differs from verified source.");
         }
     }
