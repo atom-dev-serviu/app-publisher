@@ -5,6 +5,10 @@ try {
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'IIS management components are unavailable.' }
     Add-Type -Path $dll
     $inputPlan = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    $root = [IO.Path]::GetFullPath([string]$inputPlan.Root).TrimEnd('\')
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        throw 'The deployment root must already exist.'
+    }
     $sdkVersions = @(& dotnet --list-sdks 2>$null)
     $runtimeVersions = @(& dotnet --list-runtimes 2>$null)
     $hasSdk = $sdkVersions.Count -gt 0
@@ -29,6 +33,9 @@ try {
         foreach ($request in @($inputPlan.Targets)) {
             $name = [string]$request.SiteName
             $expected = [IO.Path]::GetFullPath([string]$request.Path).TrimEnd('\')
+            if ([IO.Directory]::GetParent($expected).FullName -ne $root) {
+                throw 'Standalone target must be a direct child of the deployment root.'
+            }
             $port = [int]$request.Port
             $scheme = [string]$request.Scheme
             if ($name -notmatch '^[a-z0-9-]{1,64}$' -or $scheme -notin @('http','https') -or
@@ -97,6 +104,71 @@ try {
                             [string]$data.source.tag -notmatch '^v[0-9]+') {
                             throw 'Invalid manifest contract'
                         }
+                        $attempt = [string]$data.attemptId
+                        if ($attempt -notmatch '^[a-fA-F0-9]{32}
+                    } catch { $manifestError = 'Invalid installation manifest' }
+                }
+            }
+            $targets += [ordered]@{
+                SiteName = $name
+                SiteExists = $siteExists
+                DirectoryExists = $directoryExists
+                IisPhysicalPath = $physical
+                IisPool = $pool
+                DedicatedPool = $dedicated
+                BindingMatches = $bindingMatches
+                NoForeignApplications = $noForeign
+                Linked = $linked
+                PoolNameConflict = $null -ne $server.ApplicationPools[$name] -and -not $siteExists
+                PortAvailable = ($ports -notcontains $port) -and ($listeners -notcontains $port)
+                InstalledVersion = $manifest
+                ManifestError = $manifestError
+            }
+        }
+        [ordered]@{
+            Targets = @($targets)
+            IisAvailable = $true
+            DotnetSdkAvailable = $hasSdk
+            HostingRuntimeAvailable = $hasRuntime
+            IsElevated = $isElevated
+            AspNetCoreModuleAvailable = $moduleAvailable
+        } | ConvertTo-Json -Depth 6 -Compress
+    } finally { $server.Dispose() }
+} catch {
+    # Never forward arbitrary IIS or manifest content into diagnostic output.
+    [Console]::Error.WriteLine('Standalone IIS observation failed.')
+    exit 1
+}
+) {
+                            throw 'The installed manifest has no durable attempt identity'
+                        }
+                        $journalRoot = Join-Path (Join-Path $root '.publisher') 'attempts'
+                        $journalPath = Join-Path $journalRoot ('attempt-' + $attempt + '.json')
+                        foreach ($check in @((Join-Path $root '.publisher'), $journalRoot, $journalPath)) {
+                            if (-not (Test-Path -LiteralPath $check) -or
+                                ((Get-Item -LiteralPath $check -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                                throw 'Standalone journal is absent or linked'
+                            }
+                        }
+                        $journalFile = Get-Item -LiteralPath $journalPath -Force
+                        if ($journalFile.PSIsContainer -or $journalFile.Length -gt 1048576) {
+                            throw 'Invalid journal entry'
+                        }
+                        $durable = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                        $events = @($durable.events)
+                        $matching = @($durable.targets | Where-Object {
+                            $_.site -eq $name -and $_.repository -eq [string]$data.repository -and
+                            $_.version -eq [string]$data.version -and
+                            $_.commit -eq [string]$data.commit -and $_.directory -eq $expected
+                        })
+                        if ($durable.schemaVersion -ne 1 -or $durable.attempt -ne $attempt -or
+                            $durable.root -ne $root -or
+                            $durable.composition -ne [string]$data.source.composition -or
+                            $durable.tag -ne [string]$data.source.tag -or
+                            $events.Count -eq 0 -or $events[-1].phase -cne 'Succeeded' -or
+                            $matching.Count -ne 1) {
+                            throw 'Installation manifest is not supported by a completed matching journal'
+                        }
                         $manifest = [ordered]@{
                             SchemaVersion = 1
                             Repository = [string]$data.repository
@@ -105,6 +177,7 @@ try {
                             Composition = [string]$data.source.composition
                             CompositionTag = [string]$data.source.tag
                             InstallationVerified = $data.installationVerified -eq $true
+                            AttemptId = $attempt.ToLowerInvariant()
                         }
                     } catch { $manifestError = 'Invalid installation manifest' }
                 }
