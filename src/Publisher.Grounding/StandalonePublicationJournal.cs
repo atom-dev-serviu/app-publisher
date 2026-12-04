@@ -92,6 +92,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
                         writer.WriteStartObject();
                         writer.WriteString("site", targetEntry.SiteName);
                         writer.WriteString("repository", targetEntry.Owner.Source.Repository.Value);
+                        writer.WriteString("version", targetEntry.Owner.Tag.Value);
                         writer.WriteString("commit", targetEntry.Owner.Source.Commit.Value);
                         writer.WriteString("directory", targetEntry.Destination.Value);
                         writer.WriteEndObject();
