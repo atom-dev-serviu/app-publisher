@@ -1,0 +1,275 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using LanguageExt;
+using Publisher.Spaces.Definitions;
+
+namespace Publisher.Grounding;
+
+// New installation only. Preflight happens twice, including immediately before
+// provisioning. Every uncertain effect is journaled and never auto-rolled back.
+public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
+    Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration)
+{
+    public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
+
+    private Guid InstallCore(StandaloneInstallationPlan plan)
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
+            throw new PlatformNotSupportedException("Standalone IIS installation requires x64 Windows.");
+        if (plan.HttpsCertificate.IsSome)
+            plan.HttpsCertificate.Match(Some: certificate =>
+            {
+                LocalHttpsCertificateInspector.RequireTrusted(certificate, "localhost");
+                return true;
+            }, None: () => true);
+
+        RequireCleanCandidate(plan);
+        using var journal = StandalonePublicationJournal.Open(plan);
+        var registry = new PreparationWorkspaceRegistry(useGitCredentialManager: useGitCredentialManager);
+        try
+        {
+            journal.Record("PreparationStarted");
+            var workspaceEvidence = registry.Acquire(plan.Composition.Version).Run();
+            var workspace = Require(PreparationWorkspace.Transform(new(plan.Composition.Version, workspaceEvidence)));
+            if (workspace.Composition != plan.Composition)
+                throw new IOException("Verified source differs from the accepted standalone plan.");
+            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+            var prepared = new List<PreparedApplication>();
+            foreach (var resource in plan.Composition.Topology.StartupOrder)
+            {
+                var application = plan.Composition.Topology.Applications.Single(a => a.Resource == resource);
+                builder.Restore(workspace, application, plan.Environment).Run();
+                builder.Build(workspace, application, plan.Environment).Run();
+                var observed = builder.Publish(workspace, application, plan.Environment).Run();
+                prepared.Add(Require(PreparedApplication.Transform(new(workspace, application, plan.Environment, observed))));
+            }
+            var preparation = Require(PreparedComposition.Transform(new(workspace, plan.Environment,
+                prepared.ToImmutableArray())));
+            journal.Record("Prepared");
+
+            // Source builds can take time. Never assume earlier observations
+            // remain true at the point where external changes begin.
+            RequireCleanCandidate(plan);
+            journal.Record("ProvisioningStarted");
+            Provision(plan);
+            journal.Record("Provisioned");
+            RequireProvisioned(plan);
+
+            var materializers = new Dictionary<string, VerifiedArtifactMaterializer>(StringComparer.OrdinalIgnoreCase);
+            foreach (var target in plan.Targets)
+            {
+                var artifact = preparation.Applications.Single(a => a.Application == target.Application);
+                var materializer = new VerifiedArtifactMaterializer(artifact.Directory.Value,
+                    target.Destination.Value, artifact.Manifest);
+                materializer.Preflight();
+                journal.Record("CopyStarted", target.SiteName);
+                materializer.Copy();
+                materializers.Add(target.SiteName, materializer);
+                journal.Record("CopyVerified", target.SiteName);
+            }
+
+            journal.Record("ConfigurationHandoffStarted");
+            var settings = plan.Targets.Select(t => Path.Combine(t.Destination.Value,
+                $"appsettings.{plan.Environment.Value}.json")).ToArray();
+            if (!confirmOwnerConfiguration(settings))
+                throw new OperationCanceledException("Configuration handoff was not confirmed.");
+            foreach (var target in plan.Targets)
+                materializers[target.SiteName].VerifyAfterConfiguration(plan.Environment);
+            journal.Record("ConfigurationConfirmed");
+
+            foreach (var target in plan.Targets)
+            {
+                journal.Record("StartRequested", target.SiteName);
+                StartObject("apppool", "apppool.name", target.Pool.Value);
+                StartObject("site", "site.name", target.SiteName);
+                VerifyHealth(target);
+                journal.Record("HealthVerified", target.SiteName);
+            }
+            foreach (var target in plan.Targets) VerifyHealth(target);
+
+            // Only publish installed provenance after all Hosting health
+            // checks have passed, not after bytes were copied.
+            journal.Record("ManifestWriting");
+            foreach (var target in plan.Targets)
+                WriteInstalledManifest(plan, target);
+            RequireVerifiedInstallation(plan);
+
+            journal.Record("WorkspaceCleanupStarted");
+            registry.DeleteOwnedWorkspaces();
+            journal.Record("WorkspaceCleanupVerified");
+            journal.Record("Succeeded");
+            return journal.Id;
+        }
+        catch (Exception)
+        {
+            try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
+            // Never include arbitrary build, IIS or application diagnostics,
+            // which could contain effective configuration or credentials.
+            throw new IOException($"Standalone attempt {journal.Id:D} did not complete. Examine the durable journal and IIS/disk state before any further publication. No automatic recovery.");
+        }
+    }
+
+    private static T Require<T>(Fin<T> value) =>
+        value.Match(Succ: x => x, Fail: error => throw new InvalidOperationException(error.ToString()));
+
+    private static void RequireCleanCandidate(StandaloneInstallationPlan plan)
+    {
+        var observation = new StandaloneIisInspector().Observe(plan).Run();
+        if (!observation.DotnetSdkAvailable || !observation.HostingRuntimeAvailable)
+            throw new IOException("The host lacks an observed .NET SDK or ASP.NET Core 10 runtime.");
+        var match = Require(StandaloneCoincidence.Transform(new(plan, observation)));
+        if (!match.AllCreation)
+            throw new IOException("One or more targets are not safe new-creation candidates.");
+        VerifiedArtifactMaterializer.RequireUnlinkedDirectory(plan.Root.Value);
+    }
+
+    private static void RequireProvisioned(StandaloneInstallationPlan plan)
+    {
+        var current = new StandaloneIisInspector().Observe(plan).Run();
+        foreach (var target in plan.Targets)
+        {
+            var observed = current.Targets.Single(t => t.SiteName == target.SiteName);
+            if (!observed.SiteExists || !observed.DirectoryExists || observed.Linked ||
+                !observed.DedicatedPool || !observed.NoForeignApplications || !observed.BindingMatches ||
+                !string.Equals(observed.IisPhysicalPath, target.Destination.Value, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(observed.IisPool, target.Pool.Value, StringComparison.OrdinalIgnoreCase) ||
+                Directory.EnumerateFileSystemEntries(target.Destination.Value).Any())
+                throw new IOException("New IIS provisioning did not yield the expected stopped, empty, isolated destinations.");
+        }
+    }
+
+    private static void Provision(StandaloneInstallationPlan plan)
+    {
+        var sites = plan.Targets.Select(t => new StandaloneProvisionSite(t.SiteName,
+            t.Pool.Value, t.Destination.Value, new Uri(t.Address.Value).Port)).ToArray();
+        var body = JsonSerializer.Serialize(new StandaloneProvisionInput(plan.Root.Value,
+            plan.HttpsCertificate.Match<string?>(Some: c => c.Value, None: () => null), sites),
+            PublisherIisJson.Default.StandaloneProvisionInput);
+        var output = RunEmbeddedPowerShell("Publisher.Grounding.ProvisionStandaloneIis.ps1", body);
+        if (output != "STANDALONE_IIS_CREATED")
+            throw new IOException("IIS provisioning did not produce confirmed success evidence.");
+    }
+
+    private static string RunEmbeddedPowerShell(string resource, string input)
+    {
+        using var stream = typeof(StandaloneIisInstaller).Assembly.GetManifestResourceStream(resource)
+            ?? throw new IOException("Embedded standalone IIS provisioner is missing.");
+        using var reader = new StreamReader(stream);
+        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var option in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            Convert.ToBase64String(Encoding.Unicode.GetBytes(reader.ReadToEnd())) })
+            start.ArgumentList.Add(option);
+        using var process = Process.Start(start) ?? throw new IOException("Cannot run standalone provisioning.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.StandardInput.Write(input);
+        process.StandardInput.Close();
+        if (!process.WaitForExit(120_000))
+            throw new TimeoutException("IIS provisioning is still in an uncertain state. Do not retry.");
+        var result = stdout.GetAwaiter().GetResult().Trim();
+        _ = stderr.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+            throw new IOException("Standalone IIS provisioning failed. No automatic cleanup.");
+        return result;
+    }
+
+    private static void StartObject(string type, string property, string name)
+    {
+        var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "inetsrv", "appcmd.exe");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true,
+            RedirectStandardError = true, CreateNoWindow = true
+        };
+        foreach (var option in new[] { "start", type, "/" + property + ":" + name })
+            start.ArgumentList.Add(option);
+        using var process = Process.Start(start) ?? throw new IOException("IIS startup unavailable.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(30_000))
+            throw new TimeoutException("IIS startup outcome is uncertain.");
+        _ = stdout.GetAwaiter().GetResult();
+        _ = stderr.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+            throw new IOException("IIS startup failed.");
+    }
+
+    private static void VerifyHealth(StandaloneInstallationPlan.Target target)
+    {
+        using var handler = LoopbackIisInstallation.CreateHealthHandler(target.HealthAddress);
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromSeconds(75))
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, target.HealthAddress);
+                request.Version = HttpVersion.Version11;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                using var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
+                    .GetAwaiter().GetResult();
+                if (response.StatusCode == HttpStatusCode.OK) return;
+            }
+            catch (HttpRequestException) { }
+            catch (TaskCanceledException) { }
+            Thread.Sleep(500);
+        }
+        throw new IOException("A Hosting application did not pass HTTP 200 health verification.");
+    }
+
+    private static void WriteInstalledManifest(StandaloneInstallationPlan plan,
+        StandaloneInstallationPlan.Target target)
+    {
+        var path = Path.Combine(target.Destination.Value, "publisher.manifest.json");
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        {
+            json.WriteStartObject();
+            json.WriteNumber("schemaVersion", 1);
+            json.WriteString("repository", target.Owner.Source.Repository.Value);
+            json.WriteString("version", target.Owner.Tag.Value);
+            json.WriteString("commit", target.Owner.Source.Commit.Value);
+            json.WriteBoolean("installationVerified", true);
+            json.WriteStartObject("source");
+            json.WriteString("composition", plan.Composition.Version.Repository.Value);
+            json.WriteString("tag", plan.Composition.Version.Tag.Value);
+            json.WriteEndObject();
+            json.WriteEndObject();
+            json.Flush();
+        }
+        stream.Flush(flushToDisk: true);
+    }
+
+    private static void RequireVerifiedInstallation(StandaloneInstallationPlan plan)
+    {
+        var current = new StandaloneIisInspector().Observe(plan).Run();
+        var classified = Require(StandaloneCoincidence.Transform(new(plan, current)));
+        if (classified.Items.Any(i => i.Kind != StandaloneCoincidenceKind.ExistingInstallationCandidate))
+            throw new IOException("Installed manifests and IIS observations did not match.");
+        foreach (var target in plan.Targets)
+        {
+            var manifest = current.Targets.Single(t => t.SiteName == target.SiteName).InstalledVersion;
+            if (manifest is null || manifest.Commit != target.Owner.Source.Commit.Value ||
+                manifest.Version != target.Owner.Tag.Value ||
+                manifest.Composition != plan.Composition.Version.Repository.Value ||
+                manifest.CompositionTag != plan.Composition.Version.Tag.Value)
+                throw new IOException("Installed version provenance differs from verified source.");
+        }
+    }
+}
+
+internal sealed record StandaloneProvisionSite(string Name, string Pool, string Path, int Port);
+internal sealed record StandaloneProvisionInput(string Root, string? CertificateThumbprint,
+    StandaloneProvisionSite[] Sites);
