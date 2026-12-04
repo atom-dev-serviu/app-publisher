@@ -1,0 +1,250 @@
+using System.Diagnostics;
+using System.Text.Json;
+using LanguageExt;
+using Publisher.Grounding;
+using Publisher.Spaces.Definitions;
+using Publisher.Work.Sources;
+using Publisher.Work.Standalone;
+using Publisher.Work.Standalone.Features;
+using Xunit;
+
+namespace Publisher.StandaloneTests;
+
+// The only real-IIS test in this project. Runs exclusively on a disposable,
+// elevated Windows GitHub Actions runner with the host fixture enabled.
+public sealed class StandaloneWindowsIisTests
+{
+    private static T Ok<T>(Fin<T> result) =>
+        result.Match(Succ: x => x, Fail: e => throw new InvalidOperationException(e.ToString()));
+
+    [Fact]
+    public void Install_versioned_local_git_fixture_on_real_iis_and_reject_overwrite()
+    {
+        if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") != "true") return;
+        Assert.True(OperatingSystem.IsWindows());
+        Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        Assert.Equal("Windows", Environment.GetEnvironmentVariable("RUNNER_OS"));
+
+        var suffix = Guid.NewGuid().ToString("N")[..10];
+        var owner = "ci" + suffix;
+        var participantName = "standalone-" + suffix;
+        var compositionRepository = owner + "/composition";
+        var participantRepository = owner + "/" + participantName;
+        var sourceRoot = Path.Combine(Path.GetTempPath(), "publisher-standalone-source-" + suffix);
+        var compositionPath = Path.Combine(sourceRoot, "composition");
+        var participantPath = Path.Combine(sourceRoot, "participant");
+        var root = Path.Combine(Environment.GetEnvironmentVariable("SystemDrive") + @"\",
+            "inetpub", "publisher-standalone-" + suffix);
+        var siteName = participantName;
+        var port = Random.Shared.Next(48100, 58900);
+        var repositories = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [compositionRepository] = compositionPath,
+            [participantRepository] = participantPath
+        };
+        try
+        {
+            Directory.CreateDirectory(sourceRoot);
+            Directory.CreateDirectory(root);
+            CreateParticipant(participantPath);
+            var participantCommit = Git(participantPath, "rev-parse", "HEAD").Trim();
+            CreateComposition(compositionPath, participantRepository, participantCommit);
+            var composition = Ok(RepositoryReference.Transform(new(compositionRepository)));
+            var tag = Ok(PublicationTag.Transform(new("v0.1")));
+            var version = Ok(ResolvedPublicationTag.Transform(new(composition, tag,
+                GitTagReader.ReadLocalRepository(compositionPath))));
+            var source = TaggedCompositionInspector.InspectFixture(version, repositories);
+            var verified = Ok(VersionedComposition.Transform(new(version, source)));
+            var plan = Ok(StandaloneInstallationPlan.Transform(new(verified,
+                DeploymentEnvironment.Staging, Ok(WindowsInstallDirectory.Transform(new(root))),
+                Ok(LaboratoryPort.Transform(new(port)))));
+            var target = Assert.Single(plan.Targets);
+            Assert.Equal(siteName, target.SiteName);
+
+            var inspection = new InspectStandaloneInstallation.Request(composition, tag,
+                DeploymentEnvironment.Staging, plan.Root, plan.FirstPort);
+            var sourceAlgebra = new SourceDiscoveryAlgebra(
+                _ => IO.lift(() => GitTagReader.ReadLocalRepository(compositionPath)),
+                v => IO.lift(() => TaggedCompositionInspector.InspectFixture(v, repositories)));
+            var inspector = new StandaloneIisInspector();
+            var observation = new StandaloneInspectionAlgebra(sourceAlgebra, inspector.Observe);
+            var ownerConfirmations = 0;
+            var installer = new StandaloneIisInstaller(false, settings =>
+            {
+                ownerConfirmations++;
+                Assert.Equal(1, settings.Count);
+                Assert.True(File.Exists(settings[0]));
+                // Synthetic settings only. Production values remain owner-managed
+                // and never enter Publisher logs or journals.
+                File.WriteAllText(settings[0], "{}");
+                return true;
+            }, () => PreparationWorkspaceRegistry.ForFixture(repositories));
+            var execution = new StandaloneExecutionAlgebra(observation, installer.Install);
+            var action = ExecuteStandaloneInstallation.Get(new(inspection));
+
+            // A directory with no matching IIS site must never be adopted,
+            // deleted or overwritten, even if its name matches a source repo.
+            Directory.CreateDirectory(target.Destination.Value);
+            var foreign = Path.Combine(target.Destination.Value, "foreign.txt");
+            File.WriteAllText(foreign, "preserve");
+            Assert.True(action.Run(execution).IsFail);
+            Assert.Equal("preserve", File.ReadAllText(foreign));
+            Assert.Equal(0, ownerConfirmations);
+            Assert.False(Directory.Exists(Path.Combine(root, ".publisher")));
+            Directory.Delete(target.Destination.Value, recursive: true);
+
+            var before = inspector.Observe(plan).Run();
+            Assert.True(before.IisAvailable);
+            Assert.True(before.IsElevated);
+            Assert.True(before.AspNetCoreModuleAvailable);
+            Assert.True(before.DotnetSdkAvailable);
+            Assert.True(before.HostingRuntimeAvailable);
+            Assert.True(Ok(StandaloneCoincidence.Transform(new(plan, before))).AllCreation);
+
+            var outcome = action.Run(execution);
+            var completed = Ok(outcome);
+            Assert.NotEqual(Guid.Empty, completed.AttemptId);
+            Assert.Equal(1, ownerConfirmations);
+            var installed = inspector.Observe(plan).Run();
+            var existing = Ok(StandaloneCoincidence.Transform(new(plan, installed)));
+            Assert.Equal(StandaloneCoincidenceKind.ExistingInstallationCandidate,
+                Assert.Single(existing.Items).Kind);
+            var provenance = Assert.Single(installed.Targets).InstalledVersion;
+            Assert.NotNull(provenance);
+            Assert.Equal(participantCommit, provenance.Commit);
+            Assert.Equal(participantRepository, provenance.Repository);
+            Assert.Equal("v0.1", provenance.Version);
+            Assert.Equal(compositionRepository, provenance.Composition);
+            Assert.Equal("v0.1", provenance.CompositionTag);
+            Assert.True(provenance.InstallationVerified);
+            var journal = Path.Combine(root, ".publisher", "attempts",
+                "attempt-" + completed.AttemptId.ToString("N") + ".json");
+            Assert.True(File.Exists(journal));
+            using (var data = JsonDocument.Parse(File.ReadAllText(journal)))
+            {
+                var events = data.RootElement.GetProperty("events");
+                Assert.Equal("Succeeded", events[events.GetArrayLength() - 1].GetProperty("phase").GetString());
+            }
+
+            // No subsequent apply may treat an existing site as a fresh target.
+            Assert.True(action.Run(execution).IsFail);
+            Assert.Equal(1, ownerConfirmations);
+            Assert.True(File.Exists(journal));
+        }
+        finally
+        {
+            // These names and directories are generated within this CI test only.
+            RemoveDisposableIisObject("site", siteName, "site.name");
+            RemoveDisposableIisObject("apppool", siteName, "apppool.name");
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(sourceRoot)) Directory.Delete(sourceRoot, recursive: true);
+        }
+    }
+
+    private static void CreateParticipant(string path)
+    {
+        Directory.CreateDirectory(path);
+        Git(path, "init", "--quiet");
+        Git(path, "config", "user.name", "Standalone CI");
+        Git(path, "config", "user.email", "standalone@example.invalid");
+        File.WriteAllText(Path.Combine(path, "Demo.Hosting.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(path, "Program.cs"), """
+            var builder = WebApplication.CreateBuilder(args);
+            var app = builder.Build();
+            app.MapGet("/healthz", () => Results.Ok("ready"));
+            app.Run();
+            """);
+        File.WriteAllText(Path.Combine(path, "appsettings.json"), "{}");
+        Git(path, "add", "--all");
+        Git(path, "commit", "--quiet", "-m", "Synthetic standalone Hosting fixture");
+        Git(path, "tag", "v0.1");
+    }
+
+    private static void CreateComposition(string path, string participantRepository, string participantCommit)
+    {
+        Directory.CreateDirectory(path);
+        Directory.CreateDirectory(Path.Combine(path, "AppHost"));
+        Git(path, "init", "--quiet");
+        Git(path, "config", "user.name", "Standalone CI");
+        Git(path, "config", "user.email", "standalone@example.invalid");
+        File.WriteAllText(Path.Combine(path, ".gitmodules"),
+            "[submodule \"demo\"]\n\tpath = services/demo\n\turl = https://github.com/" + participantRepository + ".git\n");
+        File.WriteAllText(Path.Combine(path, "publication-tags.json"),
+            "{\"participants\":{\"services/demo\":\"v0.1\"}}\n");
+        File.WriteAllText(Path.Combine(path, "publication-configuration.json"),
+            "{\"format\":2,\"applications\":[{\"resource\":\"demo-hosting\",\"settings\":{}}]}\n");
+        File.WriteAllText(Path.Combine(path, "AppHost", "AppHost.csproj"), """
+            <Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+              <ItemGroup>
+                <ProjectReference Include="../services/demo/Demo.Hosting.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(path, "AppHost", "AppHost.cs"), """
+            using Projects;
+            var builder = DistributedApplication.CreateBuilder(args);
+            builder.AddProject<Demo_Hosting>("demo-hosting").WithHttpHealthCheck("/healthz");
+            builder.Build().Run();
+            """);
+        Git(path, "add", "--all");
+        Git(path, "update-index", "--add", "--cacheinfo", "160000," + participantCommit + ",services/demo");
+        Git(path, "commit", "--quiet", "-m", "Synthetic pinned standalone Composition");
+        Git(path, "tag", "v0.1");
+    }
+
+    private static string Git(string directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new IOException("Synthetic Git fixture could not start.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(30_000) || process.ExitCode != 0)
+            throw new IOException("Synthetic Git fixture failed at " + arguments[0] + ".");
+        _ = error.GetAwaiter().GetResult();
+        return output.GetAwaiter().GetResult();
+    }
+
+    private static void RemoveDisposableIisObject(string type, string name, string property)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var appcmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "inetsrv", "appcmd.exe");
+        if (!File.Exists(appcmd)) return;
+        // Deletion is restricted by this test to fresh, GUID-derived CI names.
+        RunAppCmd(appcmd, "stop", type, "/" + property + ":" + name);
+        RunAppCmd(appcmd, "delete", type, name);
+    }
+
+    private static void RunAppCmd(string executable, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start);
+        if (process is null) return;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(30_000)) process.Kill(entireProcessTree: true);
+        _ = stdout.GetAwaiter().GetResult();
+        _ = stderr.GetAwaiter().GetResult();
+        // Cleanup is best effort: test assertions are the authoritative result.
+    }
+}
