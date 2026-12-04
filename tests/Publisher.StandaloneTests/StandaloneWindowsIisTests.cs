@@ -57,7 +57,7 @@ public sealed class StandaloneWindowsIisTests
             var verified = Ok(VersionedComposition.Transform(new(version, source)));
             var plan = Ok(StandaloneInstallationPlan.Transform(new(verified,
                 DeploymentEnvironment.Staging, Ok(WindowsInstallDirectory.Transform(new(root))),
-                Ok(LaboratoryPort.Transform(new(port)))));
+                Ok(LaboratoryPort.Transform(new(port))))));
             var target = Assert.Single(plan.Targets);
             Assert.Equal(siteName, target.SiteName);
 
