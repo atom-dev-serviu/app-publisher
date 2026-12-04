@@ -16,12 +16,12 @@ internal sealed class StandalonePublicationJournal : IDisposable
 
     public Guid Id { get; }
 
-    private StandalonePublicationJournal(FileStream gate, string path, StandaloneInstallationPlan plan)
+    private StandalonePublicationJournal(Guid id, FileStream gate, string path, StandaloneInstallationPlan plan)
     {
         this.gate = gate;
         this.path = path;
         this.plan = plan;
-        Id = Guid.NewGuid();
+        Id = id;
     }
 
     public static StandalonePublicationJournal Open(StandaloneInstallationPlan plan)
@@ -55,10 +55,9 @@ internal sealed class StandalonePublicationJournal : IDisposable
                     rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded")
                     throw new IOException("An unresolved or unrecognized standalone publication attempt blocks new installation.");
             }
-            var result = new StandalonePublicationJournal(lockStream, Path.Combine(journal,
-                "attempt-" + Guid.NewGuid().ToString("N") + ".json"), plan);
-            // Keep record identity consistent with the file path.
-            result.pathIdentity = Path.GetFileNameWithoutExtension(result.path)["attempt-".Length..];
+            var id = Guid.NewGuid();
+            var result = new StandalonePublicationJournal(id, lockStream, Path.Combine(journal,
+                "attempt-" + id.ToString("N") + ".json"), plan);
             result.Record("Opened");
             lockStream = null;
             return result;
@@ -66,7 +65,6 @@ internal sealed class StandalonePublicationJournal : IDisposable
         finally { lockStream?.Dispose(); }
     }
 
-    private string pathIdentity = "";
     public void Record(string phase, string? target = null)
     {
         if (string.IsNullOrWhiteSpace(phase) || (target is not null &&
@@ -82,7 +80,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
                 {
                     writer.WriteStartObject();
                     writer.WriteNumber("schemaVersion", 1);
-                    writer.WriteString("attempt", pathIdentity);
+                    writer.WriteString("attempt", Id.ToString("N"));
                     writer.WriteString("composition", plan.Composition.Version.Repository.Value);
                     writer.WriteString("tag", plan.Composition.Version.Tag.Value);
                     writer.WriteString("commit", plan.Composition.Version.TargetObject.Value);
