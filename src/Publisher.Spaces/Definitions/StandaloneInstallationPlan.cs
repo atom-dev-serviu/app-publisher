@@ -43,7 +43,7 @@ public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstal
         if ((long)input.FirstPort.Value + input.Composition.Topology.Applications.Count() - 1 > 65535)
             return Error.New("Consecutive standalone ports exceed 65535.");
         var targets = new List<Target>();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var errors = new List<string>();
         int port = input.FirstPort.Value;
         foreach (var app in input.Composition.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
@@ -78,7 +78,7 @@ public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstal
                 Fail: e => { errors.Add(app.Resource.Value + ": " + e); return false; });
             port++;
         }
-        if (errors.Count > 0) return Error.New(string.Join(Environment.NewLine, errors));
+        if (errors.Count > 0) return Error.New(string.Join(System.Environment.NewLine, errors));
         return new StandaloneInstallationPlan(input, LanguageExt.Prelude.Seq<Target>(
             input.Composition.Topology.StartupOrder.Select(r =>
                 targets.Single(t => t.Application.Resource == r)).ToArray()));
