@@ -129,6 +129,18 @@ public sealed class StandaloneTests
         Assert.Contains("Publisher.Grounding.ProvisionStandaloneIis.ps1", resources);
     }
 
+    [Theory]
+    [InlineData("ObserveStandaloneIis")]
+    [InlineData("ProvisionStandaloneIis")]
+    public void IIS_scripts_only_use_path_APIs_available_in_Windows_PowerShell_5_1(string scriptName)
+    {
+        var assembly = typeof(Publisher.Grounding.StandaloneIisInspector).Assembly;
+        using var resource = assembly.GetManifestResourceStream($"Publisher.Grounding.{scriptName}.ps1");
+        Assert.NotNull(resource);
+        using var reader = new StreamReader(resource);
+        Assert.DoesNotContain("IsPathFullyQualified", reader.ReadToEnd());
+    }
+
     [Fact]
     public void Incomplete_or_duplicate_observation_is_not_accepted()
     {
