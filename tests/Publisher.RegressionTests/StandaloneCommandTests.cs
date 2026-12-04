@@ -19,15 +19,26 @@ public sealed class StandaloneCommandTests
     }
 
     [Fact]
-    public void Standalone_apply_stays_disabled_until_durable_installation_is_implemented()
+    public void Duplicate_apply_switch_is_rejected_before_source_access_or_writes()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
         Assert.Equal(2, CommandLine.Run(["install", "example/composition", "v0.1",
-            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "45100", "--apply"],
-            output, error));
+            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
+            "--apply", "--apply"], output, error));
         Assert.Empty(output.ToString());
-        Assert.Contains("unavailable", error.ToString());
+        Assert.Contains("Specify exactly one", error.ToString());
+    }
+
+    [Fact]
+    public void Malformed_apply_requires_no_live_source_or_iis_state()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Assert.Equal(2, CommandLine.Run(["install", "example/composition", "v0.1",
+            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "not-a-port",
+            "--apply"], output, error));
+        Assert.Empty(output.ToString());
     }
 
     [Fact]
