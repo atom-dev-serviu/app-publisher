@@ -130,22 +130,49 @@ try {
     $manager.Dispose()
     $manager = $null
 
+    # Direct .NET Framework ACL APIs are available in Windows PowerShell 5.1
+    # even if Microsoft.PowerShell.Security cannot load its extended type data.
+    # Avoid Get-Acl / Set-Acl (and module autoloading) entirely.
     $stage = 'ACL'
     foreach ($candidate in $sites) {
         $path = [string]$candidate.Path
+        $account = [Security.Principal.NTAccount]::new('IIS AppPool\' + [string]$candidate.Pool)
+        $sid = $account.Translate([Security.Principal.SecurityIdentifier])
         $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-            ('IIS AppPool\' + [string]$candidate.Pool),
+            $sid,
             [Security.AccessControl.FileSystemRights]::ReadAndExecute,
             ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
                 [Security.AccessControl.InheritanceFlags]::ObjectInherit),
             [Security.AccessControl.PropagationFlags]::None,
             [Security.AccessControl.AccessControlType]::Allow)
-        $acl = Get-Acl -LiteralPath $path
+        $acl = [IO.Directory]::GetAccessControl($path)
         $acl.SetAccessRule($rule)
-        Set-Acl -LiteralPath $path -AclObject $acl
+        [IO.Directory]::SetAccessControl($path, $acl)
     }
 
-    $stage = 'verify'
+    $stage = 'verify ACL'
+    foreach ($candidate in $sites) {
+        $path = [string]$candidate.Path
+        $sid = [Security.Principal.NTAccount]::new('IIS AppPool\' + [string]$candidate.Pool).
+            Translate([Security.Principal.SecurityIdentifier])
+        $acl = [IO.Directory]::GetAccessControl($path)
+        $matchingRules = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
+            Where-Object {
+                $_.IdentityReference.Equals($sid) -and
+                $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+                ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadAndExecute) -eq
+                    [Security.AccessControl.FileSystemRights]::ReadAndExecute -and
+                ($_.InheritanceFlags -band ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+                    [Security.AccessControl.InheritanceFlags]::ObjectInherit)) -eq
+                    ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+                    [Security.AccessControl.InheritanceFlags]::ObjectInherit)
+            })
+        if ($matchingRules.Count -lt 1) {
+            throw 'The dedicated IIS application pool read ACL was not persisted.'
+        }
+    }
+
+    $stage = 'verify IIS'
     $manager = [Microsoft.Web.Administration.ServerManager]::new()
     foreach ($candidate in $sites) {
         $name = [string]$candidate.Name

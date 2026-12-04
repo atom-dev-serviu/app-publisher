@@ -153,6 +153,22 @@ public sealed class StandaloneTests
     }
 
     [Fact]
+    public void IIS_provisioner_does_not_depend_on_PowerShell_Security_module_for_ACLs()
+    {
+        var assembly = typeof(Publisher.Grounding.StandaloneIisInspector).Assembly;
+        using var resource = assembly.GetManifestResourceStream(
+            "Publisher.Grounding.ProvisionStandaloneIis.ps1");
+        Assert.NotNull(resource);
+        using var reader = new StreamReader(resource);
+        var script = reader.ReadToEnd();
+        Assert.DoesNotContain("Get-Acl -LiteralPath", script);
+        Assert.DoesNotContain("Set-Acl -LiteralPath", script);
+        Assert.Contains("[IO.Directory]::GetAccessControl", script);
+        Assert.Contains("[IO.Directory]::SetAccessControl", script);
+        Assert.Contains("The dedicated IIS application pool read ACL was not persisted.", script);
+    }
+
+    [Fact]
     public void Incomplete_or_duplicate_observation_is_not_accepted()
     {
         var plan = Plan();

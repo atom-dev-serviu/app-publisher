@@ -13,7 +13,11 @@ Hay dos modos:
 - Sin `--apply`: **preview sin mutaciones**, con clasificación por target.
 - Con `--apply`: creación inicial autorizada exclusivamente si todos los destinos son nuevos. Prepara artefactos, crea IIS en estado detenido, solicita configuración, verifica salud, habilita inicio automático, emite manifiestos vinculados a un journal y comprueba la instalación final.
 
-El E2E de GitHub Actions sobre un Windows desechable validó la instalación completa a partir de repositorios Git sintéticos el **4 de diciembre de 2026** (run 47321725095, 16/16 tests, ejecutable de archivo único). La revisión actual agrega verificación del inicio automático, registro real del módulo IIS y bloqueo de snapshots interrumpidos; **no atribuir éxito a estos cambios nuevos hasta una nueva ejecución completa**.
+El E2E de GitHub Actions sobre Windows desechable validó la instalación sintética completa el **4 de diciembre de 2026** (run 47326020485, 17/17 tests, ejecutable de archivo único). Posteriormente, el primer intento local sobre una Composition real preparó los cuatro artefactos y creó los cuatro sitios IIS, pero quedó en `InterventionRequired` inmediatamente después de `ProvisioningStarted`, sin llegar a copiar archivos.
+
+La investigación local reprodujo un fallo de carga de `Microsoft.PowerShell.Security` bajo Windows PowerShell 5.1 (`FormatXmlUpdateException`, miembros de tipo duplicados), que impedía ejecutar `Get-Acl`. Se implementa una corrección para utilizar APIs ACL de .NET Framework de forma directa, persistir y comprobar explícitamente la regla de lectura del pool. **No atribuir éxito a esta corrección nueva hasta otra ejecución CI y un ensayo local en destino limpio.**
+
+**Advertencia:** el intento local `ea3b037e521248d48118af5a34b35eae` y sus cuatro sitios/carpetas existentes no deben limpiarse ni reintentarse automáticamente. Requieren una decisión de recuperación explícita y documentada.
 
 ## Autoridades y límites
 

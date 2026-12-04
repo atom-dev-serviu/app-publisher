@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using LanguageExt;
 using Publisher.Grounding;
@@ -112,6 +114,24 @@ public sealed class StandaloneWindowsIisTests
             var existing = Ok(StandaloneCoincidence.Transform(new(plan, installed)));
             Assert.Equal(StandaloneCoincidenceKind.ExistingInstallationCandidate,
                 Assert.Single(existing.Items).Kind);
+            // ACLs are written by the embedded Windows PowerShell 5.1
+            // provisioner, not by the xUnit process or its PowerShell host.
+            // Check persisted explicit permissions for the dedicated pool.
+            var assignedSid = new NTAccount("IIS AppPool\\" + siteName)
+                .Translate(typeof(SecurityIdentifier));
+            var installedAcl = new DirectoryInfo(target.Destination.Value)
+                .GetAccessControl(AccessControlSections.Access);
+            var explicitRules = installedAcl.GetAccessRules(
+                includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>();
+            Assert.Contains(explicitRules, rule =>
+                rule.IdentityReference.Equals(assignedSid) &&
+                rule.AccessControlType == AccessControlType.Allow &&
+                (rule.FileSystemRights & FileSystemRights.ReadAndExecute) ==
+                    FileSystemRights.ReadAndExecute &&
+                rule.InheritanceFlags.HasFlag(InheritanceFlags.ContainerInherit) &&
+                rule.InheritanceFlags.HasFlag(InheritanceFlags.ObjectInherit));
+
             var installedTarget = Assert.Single(installed.Targets);
             Assert.True(installedTarget.SiteAutoStart);
             Assert.True(installedTarget.PoolAutoStart);
