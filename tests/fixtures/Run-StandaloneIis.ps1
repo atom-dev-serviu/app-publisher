@@ -26,7 +26,9 @@ if (-not (Test-Path -LiteralPath $module) -or
     # Official 10.0.15 hosting bundle and the SHA-512 already established
     # by the prior disposable runner fixture. Never installed by Publisher.
     $installer = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-10.0.15-win.exe'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/10.0.15/dotnet-hosting-10.0.15-win.exe' -OutFile $installer
+    if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/10.0.15/dotnet-hosting-10.0.15-win.exe' -OutFile $installer
+    }
     $expected = '48dd82516cae1296fe8e6e6c0fbeb4a00033951966373bc1e8309ecd1e02f9f344db701dadb2344568d7ae86ef968439a4708fef5df3cf742d207cf585b5bf5e'
     if ((Get-FileHash -Algorithm SHA512 -LiteralPath $installer).Hash -ne $expected) {
         throw 'Official hosting bundle SHA-512 does not match the fixture pin.'
@@ -36,7 +38,8 @@ if (-not (Test-Path -LiteralPath $module) -or
     }
     $installation = Start-Process -FilePath $installer -ArgumentList '/quiet','/norestart','OPT_NO_X86=1' -Wait -PassThru
     if ($installation.ExitCode -ne 0) { throw 'Hosting bundle fixture installation failed.' }
-    Remove-Item -LiteralPath $installer
+    # Keep the verified installer in RUNNER_TEMP for actions/cache/save.
+    # The signature and pinned hash are validated on every reuse.
     Stop-Service WAS -Force
 }
 Start-Service WAS
