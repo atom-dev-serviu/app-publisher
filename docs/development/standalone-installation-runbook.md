@@ -4,7 +4,7 @@ Estado: **PR #9 en evaluación**. Estas instrucciones describen una instalación
 
 ## 1. Preparar el host
 
-Se requiere Windows x64 con consola elevada, IIS con herramientas de administración, .NET SDK y runtime ASP.NET Core 10, y **AspNetCoreModuleV2 registrado en `system.webServer/globalModules`** (no solamente un DLL en disco). El Hosting Bundle debe estar instalado luego de IIS, o reparado. El volumen debe ser local y fijo; la ruta `--root` debe existir, no ser un enlace y no superponerse con otra aplicación de IIS. Las subcarpetas derivadas de cada participante **no deben existir**.
+Se requiere Windows x64 con consola elevada y una política de ejecución de PowerShell que permita ejecutar scripts locales propios, IIS con herramientas de administración, .NET SDK y runtime ASP.NET Core 10, y **AspNetCoreModuleV2 registrado en `system.webServer/globalModules`** (no solamente un DLL en disco). El Hosting Bundle debe estar instalado luego de IIS, o reparado. El volumen debe ser local y fijo; la ruta `--root` debe existir, no ser un enlace y no superponerse con otra aplicación de IIS. Las subcarpetas derivadas de cada participante **no deben existir**.
 
 La Composition debe tener sus tags y gitlinks consistentes. Para repositorios privados puede usarse `--github-gcm` con credenciales ya disponibles en Git Credential Manager; no pegar contraseñas o tokens en comandos ni en los archivos de diagnóstico.
 
@@ -22,7 +22,7 @@ El ejemplo de ruta es ilustrativo y **no debe ejecutarse sin comprobar primero q
 .\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-gcm
 ```
 
-Verificar explícitamente el commit de la Composition, los participantes, los sitios/pools, los destinos y la clasificación de todos. La vista previa no escribe en IIS ni modifica carpetas. Si hay `MissingIisSite`, `MissingDeploymentDirectory` o `FalseCoincidence`, **no proceder**. El preflight se repite antes de aprovisionar porque el estado de IIS puede cambiar entre inspección y ejecución.
+Verificar explícitamente el commit de la Composition, los participantes, los sitios/pools, los destinos y la clasificación de todos. La vista previa no escribe en IIS ni modifica los destinos de despliegue. La ejecución de scripts embebidos utiliza un espacio temporal privado que se elimina al terminar. Si hay `MissingIisSite`, `MissingDeploymentDirectory` o `FalseCoincidence`, **no proceder**. El preflight se repite antes de aprovisionar porque el estado de IIS puede cambiar entre inspección y ejecución.
 
 ## 3. Instalar exclusivamente sobre destinos nuevos
 

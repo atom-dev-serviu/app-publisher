@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using LanguageExt;
 using Publisher.Spaces.Definitions;
@@ -219,48 +218,10 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
     }
 
     private static string RunEmbeddedPowerShell(string resource, string input,
-        Action<string>? fixtureDiagnostic)
-    {
-        using var stream = typeof(StandaloneIisInstaller).Assembly.GetManifestResourceStream(resource)
-            ?? throw new IOException("Embedded standalone IIS provisioner is missing.");
-        using var reader = new StreamReader(stream);
-        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
-            Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var option in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-            Convert.ToBase64String(Encoding.Unicode.GetBytes(reader.ReadToEnd())) })
-            start.ArgumentList.Add(option);
-        using var process = Process.Start(start) ?? throw new IOException("Cannot run standalone provisioning.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        process.StandardInput.Write(input);
-        process.StandardInput.Close();
-        if (!process.WaitForExit(120_000))
-        {
-            try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
-            throw new TimeoutException("IIS provisioning is still in an uncertain state. Do not retry.");
-        }
-        var result = stdout.GetAwaiter().GetResult().Trim();
-        var safeOnlyInProduction = stderr.GetAwaiter().GetResult();
-        if (process.ExitCode != 0)
-        {
-            // Only a disposable synthetic CI fixture can receive raw stderr.
-            // Production callers never pass this callback; the outward error
-            // remains a fixed string that cannot contain application secrets.
-            if (fixtureDiagnostic is not null &&
-                Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true" &&
-                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
-                fixtureDiagnostic(safeOnlyInProduction);
-            throw new IOException("Standalone IIS provisioning failed. No automatic cleanup.");
-        }
-        return result;
-    }
+        Action<string>? fixtureDiagnostic) =>
+        StandalonePowerShell.Run(resource, input, 120_000,
+            "Standalone IIS provisioning/finalization failed. No automatic cleanup.",
+            fixtureDiagnostic);
 
     private static void StartObject(string type, string property, string name)
     {
