@@ -38,15 +38,21 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             var workspace = Require(PreparationWorkspace.Transform(new(plan.Composition.Version, workspaceEvidence)));
             if (workspace.Composition != plan.Composition)
                 throw new IOException("Verified source differs from the accepted standalone plan.");
+            journal.Record("PinnedSourceAcquired");
             var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
             var prepared = new List<PreparedApplication>();
             foreach (var resource in plan.Composition.Topology.StartupOrder)
             {
                 var application = plan.Composition.Topology.Applications.Single(a => a.Resource == resource);
+                var siteName = plan.Targets.Single(t => t.Application.Resource == resource).SiteName;
+                journal.Record("ArtifactRestoreStarted", siteName);
                 builder.Restore(workspace, application, plan.Environment).Run();
+                journal.Record("ArtifactBuildStarted", siteName);
                 builder.Build(workspace, application, plan.Environment).Run();
+                journal.Record("ArtifactPublishStarted", siteName);
                 var observed = builder.Publish(workspace, application, plan.Environment).Run();
                 prepared.Add(Require(PreparedApplication.Transform(new(workspace, application, plan.Environment, observed))));
+                journal.Record("ArtifactPrepared", siteName);
             }
             var preparation = Require(PreparedComposition.Transform(new(workspace, plan.Environment,
                 prepared.ToImmutableArray())));
@@ -108,12 +114,23 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             RequireVerifiedInstallation(plan, journal.Id);
             return journal.Id;
         }
-        catch (Exception)
+        catch (Exception failure)
         {
+            var phase = journal.LastPhase;
             try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
-            // Never include arbitrary build, IIS or application diagnostics,
-            // which could contain effective configuration or credentials.
-            throw new IOException($"Standalone attempt {journal.Id:D} did not complete. Examine the durable journal and IIS/disk state before any further publication. No automatic recovery.");
+            // Only our own fixed journal phase and the exception type are safe
+            // to report. Raw IIS/build diagnostics can contain secret values.
+            var category = failure switch
+            {
+                OperationCanceledException => "OwnerDeclined",
+                TimeoutException => "Timeout",
+                UnauthorizedAccessException => "AccessDenied",
+                IOException => "IOFailure",
+                InvalidDataException => "InvalidData",
+                InvalidOperationException => "InvalidOperation",
+                _ => "UnexpectedFailure"
+            };
+            throw new IOException($"Standalone attempt {journal.Id:D} did not complete after {phase} ({category}). Inspect the durable journal and IIS/disk state; no automatic recovery or retry.");
         }
     }
 
