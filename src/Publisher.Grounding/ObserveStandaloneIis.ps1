@@ -5,6 +5,10 @@ try {
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'IIS management components are unavailable.' }
     Add-Type -Path $dll
     $inputPlan = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    $sdkVersions = @(& dotnet --list-sdks 2>$null)
+    $runtimeVersions = @(& dotnet --list-runtimes 2>$null)
+    $hasSdk = $sdkVersions.Count -gt 0
+    $hasRuntime = @($runtimeVersions | Where-Object { $_ -match '^Microsoft\.AspNetCore\.App 10\.' }).Count -gt 0
     $server = [Microsoft.Web.Administration.ServerManager]::new()
     try {
         $targets = @()
@@ -120,8 +124,8 @@ try {
         [ordered]@{
             Targets = @($targets)
             IisAvailable = $true
-            DotnetSdkAvailable = $true
-            HostingRuntimeAvailable = $true
+            DotnetSdkAvailable = $hasSdk
+            HostingRuntimeAvailable = $hasRuntime
         } | ConvertTo-Json -Depth 6 -Compress
     } finally { $server.Dispose() }
 } catch {
