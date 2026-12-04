@@ -150,4 +150,65 @@ public sealed class ProfileTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+    [Fact]
+    public void Profile_delete_previews_then_retires_without_deleting_backup_or_templates()
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-profile-retire-");
+        try
+        {
+            int Run(string[] args, out string stdout, out string stderr)
+            {
+                using var output = new StringWriter();
+                using var error = new StringWriter();
+                var exit = CommandLine.Run(args, output, error, root.FullName);
+                stdout = output.ToString();
+                stderr = error.ToString();
+                return exit;
+            }
+            Assert.Equal(0, Run(["profile", "create", "demo", "example/demo", "Staging"], out _, out _));
+            var directory = Path.Combine(root.FullName, "profile-demo");
+            var templates = Path.Combine(directory, "configuration-templates", "Staging");
+            Directory.CreateDirectory(templates);
+            File.WriteAllText(Path.Combine(templates, "owner.txt"), "operator-owned");
+            Assert.Equal(0, Run(["profile", "delete", "demo"], out var preview, out _));
+            Assert.Contains("Preview only", preview);
+            Assert.True(Directory.Exists(directory));
+            Assert.Equal(2, Run(["profile", "delete", "demo", "--allow-unresolved"], out _, out _));
+            Assert.Equal(2, Run(["profile", "delete", "../escape", "--apply"], out _, out _));
+            Assert.Equal(0, Run(["profile", "delete", "demo", "--apply"], out var result, out _));
+            Assert.Contains("Backup:", result);
+            Assert.False(Directory.Exists(directory));
+            var backup = Assert.Single(Directory.GetDirectories(root.FullName, ".retired-profile-demo-*"));
+            Assert.Equal("operator-owned", File.ReadAllText(Path.Combine(backup, "configuration-templates", "Staging", "owner.txt")));
+            Assert.Equal(2, Run(["profile", "delete", "demo", "--apply"], out _, out _));
+            Assert.Equal(0, Run(["profile", "create", "demo", "example/demo", "Staging"], out _, out _));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void Profile_delete_refuses_linked_profile_without_touching_it()
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-profile-retire-link-");
+        try
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            Assert.Equal(0, CommandLine.Run(["profile", "create", "demo", "example/demo", "Staging"], output, error, root.FullName));
+            var directory = Path.Combine(root.FullName, "profile-demo");
+            var outside = Directory.CreateDirectory(Path.Combine(root.FullName, "outside"));
+            try
+            {
+                Directory.CreateSymbolicLink(Path.Combine(directory, "linked"), outside.FullName);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                return;
+            }
+            Assert.Equal(2, CommandLine.Run(["profile", "delete", "demo", "--apply"], output, error, root.FullName));
+            Assert.True(Directory.Exists(directory));
+        }
+        finally { root.Delete(true); }
+    }
+
 }

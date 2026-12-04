@@ -51,6 +51,38 @@ public sealed class FileProfileRegistry
         finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
     }
 
+    // Retire an active profile without touching IIS or publication history.
+    // The backup is a sibling in the same store, preserving owner-edited templates.
+    public string Retire(ProfileName name)
+    {
+        RejectLegacy(name);
+        var destination = DirectoryFor(root, name);
+        if (!Directory.Exists(destination) || File.Exists(destination))
+            throw new InvalidDataException("Active profile is missing.");
+        if ((File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Linked profile directory cannot be retired.");
+        _ = Read(destination, name);
+        // Inspect each directory entry before traversal: recursive enumeration
+        // can itself follow a junction before the link is detected.
+        var pending = new Stack<string>();
+        pending.Push(destination);
+        while (pending.Count > 0)
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(pending.Pop()))
+            {
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Linked entries in a profile cannot be retired.");
+                if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+            }
+        }
+        var backup = Path.Combine(root, ".retired-profile-" + name.Value + "-" + Guid.NewGuid().ToString("N"));
+        Directory.Move(destination, backup);
+        if (Directory.Exists(destination) || !Directory.Exists(backup))
+            throw new IOException("Profile retirement could not be verified.");
+        return backup;
+    }
+
     private IO<Option<Profile>> Find(ProfileName name) => IO.lift(() =>
     {
         RejectLegacy(name);
