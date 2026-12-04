@@ -70,6 +70,53 @@ public sealed class StandaloneTests
                 manifest: installed with { InstallationVerified = false })).Kind);
     }
 
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    public void Creation_requires_no_pool_listener_or_linked_path_conflicts(
+        bool poolConflict, bool portAvailable, bool linked)
+    {
+        var target = Plan().Targets.First();
+        var observation = Observation(target, false, false) with
+        {
+            PoolNameConflict = poolConflict,
+            PortAvailable = portAvailable,
+            Linked = linked
+        };
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, observation).Kind);
+    }
+
+    [Fact]
+    public void Existing_installation_requires_expected_bindings_and_manifest_schema()
+    {
+        var target = Plan().Targets.First();
+        var manifest = new InstalledVersionObservation(1, target.Owner.Source.Repository.Value,
+            target.Owner.Tag.Value, target.Owner.Source.Commit.Value,
+            "example/composition", "v0.1", true);
+        var observation = Observation(target, true, true, manifest: manifest);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, observation with { BindingMatches = false }).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, observation with
+            {
+                InstalledVersion = manifest with { SchemaVersion = 99 }
+            }).Kind);
+        Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
+            StandaloneCoincidence.Classify(target, observation with { ManifestError = "invalid JSON" }).Kind);
+    }
+
+    [Fact]
+    public void Standalone_resources_are_embedded_for_windows_distribution()
+    {
+        var resources = typeof(Publisher.Grounding.StandaloneIisInspector)
+            .Assembly.GetManifestResourceNames();
+        Assert.Contains("Publisher.Grounding.ObserveStandaloneIis.ps1", resources);
+        Assert.Contains("Publisher.Grounding.ProvisionStandaloneIis.ps1", resources);
+    }
+
     [Fact]
     public void Incomplete_or_duplicate_observation_is_not_accepted()
     {
