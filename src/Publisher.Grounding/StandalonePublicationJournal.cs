@@ -16,6 +16,9 @@ internal sealed class StandalonePublicationJournal : IDisposable
 
     public Guid Id { get; }
 
+    // A fixed, non-secret phase label for safe failure reporting.
+    public string LastPhase => events.Count == 0 ? "not opened" : events[^1].Phase;
+
     private StandalonePublicationJournal(Guid id, FileStream gate, string path, StandaloneInstallationPlan plan)
     {
         this.gate = gate;
