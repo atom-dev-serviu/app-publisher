@@ -26,7 +26,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile delete NAME [--apply] [--allow-unresolved] | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
             return 0;
         }
 
@@ -46,6 +46,58 @@ public static class CommandLine
         string JournalDirectory() => profileDirectory is null
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "journal")
             : Path.Combine(profileDirectory, "journal");
+        if (args.Length >= 3 && args[0] == "profile" && args[1] == "delete")
+        {
+            var flags = args.Skip(3).ToArray();
+            if (flags.Any(f => f is not ("--apply" or "--allow-unresolved")) ||
+                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length ||
+                flags.Contains("--allow-unresolved") && !flags.Contains("--apply"))
+                return Fail("Use profile delete NAME [--apply] [--allow-unresolved]. --allow-unresolved requires --apply.");
+            return ProfileName.Transform(new(args[2])).Match(Succ: name =>
+            {
+                try
+                {
+                    var profileRoot = profileDirectory ?? Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
+                    var registry = new FileProfileRegistry(profileRoot);
+                    var existing = GetProfile.Get(new(name)).Run(registry.CreateAlgebra());
+                    if (existing.IsFail || existing.Match(Succ: x => x.Profile is null, Fail: _ => true))
+                        return Fail("Profile lookup failed.");
+                    var found = existing.Match(Succ: x => x.Profile, Fail: _ => throw new InvalidOperationException());
+                    if (found is null) return Fail("Profile does not exist.");
+                    var history = ListPublicationAttempts.Get(new()).Run(
+                        new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra());
+                    if (history.IsFail) return Fail("Publication history is unavailable or invalid; profile not changed.");
+                    var related = history.Match(
+                        Succ: x => x.Attempts.Where(a => a.CurrentState.Manifest.Bindings.Profile == name).ToArray(),
+                        Fail: _ => throw new InvalidOperationException());
+                    var unresolved = related.Where(a => !(a.Succeeded || a.FilesPublished || a.RecoveryVerified)).ToArray();
+                    output.WriteLine($"Profile: {name.Value}; repository: {found.Repository.Value}; publication attempts: {related.Length}; unresolved: {unresolved.Length}");
+                    if (unresolved.Length > 0)
+                    {
+                        foreach (var attempt in unresolved)
+                            output.WriteLine($"Unresolved attempt: {attempt.CurrentState.Id.Value:D} ({attempt.LastRecordedPhase})");
+                        if (!flags.Contains("--allow-unresolved") && flags.Contains("--apply"))
+                            return Fail("Unresolved publication history blocks profile deletion. Inspect attempts; use --allow-unresolved only after explicit operator reconciliation. Journal remains unchanged.");
+                    }
+                    if (!flags.Contains("--apply"))
+                    {
+                        output.WriteLine("Preview only. --apply retires the active profile into a local backup. No IIS, SQL, published files or journal are changed.");
+                        return 0;
+                    }
+                    var archived = registry.Retire(name);
+                    output.WriteLine("Profile removed from active registry. Backup: " + archived);
+                    output.WriteLine("No IIS resources, published files, SQL data or publication journals were changed.");
+                    if (unresolved.Length > 0)
+                        output.WriteLine("WARNING: unresolved publication history remains and can block new publication attempts. This command does not certify recovery.");
+                    return 0;
+                }
+                catch (Exception)
+                {
+                    return Fail("Profile deletion refused or failed; verify local storage and publication history. No IIS recovery is implied.");
+                }
+            }, Fail: e => Fail(e.ToString()));
+        }
         if (args is ["publication", "list"])
         {
             return ListPublicationAttempts.Get(new()).Run(new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra()).Match(
