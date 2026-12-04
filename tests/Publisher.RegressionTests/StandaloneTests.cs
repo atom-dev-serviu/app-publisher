@@ -55,7 +55,7 @@ public sealed class StandaloneTests
         Assert.Equal(StandaloneCoincidenceKind.MissingDeploymentDirectory,
             StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, false)).Kind);
         var installed = new InstalledVersionObservation(1, target.Owner.Source.Repository.Value,
-            "v0.1", A, "example/composition", "v0.1", true);
+            "v0.1", A, "example/composition", "v0.1", true, new string('c', 32));
         Assert.Equal(StandaloneCoincidenceKind.ExistingInstallationCandidate,
             StandaloneCoincidence.Classify(Plan(), target, Observation(target, true, true, manifest: installed)).Kind);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
@@ -73,7 +73,9 @@ public sealed class StandaloneTests
             installed with { Version = "v0.3" },
             installed with { Commit = B },
             installed with { Composition = "example/other" },
-            installed with { CompositionTag = "v0.2" }
+            installed with { CompositionTag = "v0.2" },
+            installed with { AttemptId = null },
+            installed with { AttemptId = "invalid" }
         })
             Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
                 StandaloneCoincidence.Classify(Plan(), target,
@@ -105,7 +107,7 @@ public sealed class StandaloneTests
         var target = Plan().Targets.First();
         var manifest = new InstalledVersionObservation(1, target.Owner.Source.Repository.Value,
             target.Owner.Tag.Value, target.Owner.Source.Commit.Value,
-            "example/composition", "v0.1", true);
+            "example/composition", "v0.1", true, new string('c', 32));
         var observation = Observation(target, true, true, manifest: manifest);
         Assert.Equal(StandaloneCoincidenceKind.FalseCoincidence,
             StandaloneCoincidence.Classify(Plan(), target, observation with { BindingMatches = false }).Kind);
