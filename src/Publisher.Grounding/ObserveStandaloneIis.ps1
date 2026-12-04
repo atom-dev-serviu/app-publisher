@@ -63,7 +63,7 @@ try {
                     $rootVdir = $rootApp.VirtualDirectories['/']
                     if ($null -ne $rootVdir) {
                         $expanded = [Environment]::ExpandEnvironmentVariables([string]$rootVdir.PhysicalPath)
-                        if ([IO.Path]::IsPathFullyQualified($expanded) -and -not $expanded.Contains('%')) {
+                        if ($expanded -match '^[A-Za-z]:\\' -and -not $expanded.Contains('%')) {
                             $physical = [IO.Path]::GetFullPath($expanded).TrimEnd('\')
                         }
                     }
