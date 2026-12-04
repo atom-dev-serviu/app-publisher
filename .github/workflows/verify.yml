@@ -38,9 +38,21 @@ jobs:
         run: dotnet build tests/Publisher.StandaloneTests/Publisher.StandaloneTests.csproj -c Release --no-restore
       - name: Run standalone tests
         run: dotnet run --project tests/Publisher.StandaloneTests -c Release --no-build
+      - name: Restore pinned IIS hosting bundle cache
+        id: hosting-bundle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\\dotnet-hosting-10.0.15-win.exe
+          key: standalone-hosting-10.0.15-win-sha512-48dd82516cae
       - name: Real IIS Standalone end-to-end installation on disposable Windows runner
         shell: powershell
         run: ./tests/fixtures/Run-StandaloneIis.ps1
+      - name: Save verified hosting bundle for subsequent Windows fixtures
+        if: always() && steps.hosting-bundle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\\dotnet-hosting-10.0.15-win.exe
+          key: standalone-hosting-10.0.15-win-sha512-48dd82516cae
       - name: Publish framework-dependent Standalone CLI
         run: dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publisher
       - name: Verify Standalone CLI command availability
