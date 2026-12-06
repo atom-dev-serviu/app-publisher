@@ -59,7 +59,10 @@ public sealed class SingleServiceInitTests
     [Theory]
     [InlineData("Git tag discovery", true, "Git tag discovery")]
     [InlineData("tag resolution", true, "tag resolution")]
-    [InlineData("IIS target/port inspection", true, "IIS target/port inspection")]
+    [InlineData("IIS preflight", true, "IIS preflight")]
+    [InlineData("IIS PowerShell inspection", true, "IIS PowerShell inspection")]
+    [InlineData("IIS port parse", true, "IIS port parse")]
+    [InlineData("IIS semantic plan validation", true, "IIS semantic plan validation")]
     public void Preview_reports_failure_phase_without_exposing_exception_contents(
         string phase, bool useGcm, string expectedPhase)
     {
