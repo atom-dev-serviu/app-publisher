@@ -56,7 +56,7 @@ public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstal
         var errors = new List<string>();
         int port = input.FirstPort.Value;
         var reserved = overrides.Select(o => o.Port).ToHashSet();
-        var used = new HashSet<int>();
+        var used = new System.Collections.Generic.HashSet<int>();
         foreach (var app in input.Composition.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
         {
             var owners = input.Composition.Participants.Where(p =>
