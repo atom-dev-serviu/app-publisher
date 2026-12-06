@@ -50,7 +50,7 @@ internal static class StandaloneCommandLine
                     new GitTagReader(useGitCredentialManager: gcm).Read,
                     new TaggedCompositionInspector(useGitCredentialManager: gcm).Inspect);
                 var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
-                var inspection = new InspectStandaloneInstallation.Request(request.repository, request.tag,
+                var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
                 if (apply)
                 {
@@ -61,8 +61,8 @@ internal static class StandaloneCommandLine
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
                     });
-                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install);
-                    return ExecuteStandaloneInstallation.Get(new(inspection)).Run(execution).Match(
+                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install, installer.InstallDifferential);
+                    return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
                             output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
@@ -70,18 +70,24 @@ internal static class StandaloneCommandLine
                         },
                         Fail: _ => Fail("Standalone installation did not complete. Do not retry automatically; inspect the durable journal under ROOT\\.publisher\\attempts and the current IIS state."));
                 }
-                return InspectStandaloneInstallation.Get(new(request.repository, request.tag,
-                    request.environment, request.destination, request.first, request.https)).Run(runtime).Match(
+                return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>
                     {
-                        var coincidence = result.Coincidence;
-                        var version = coincidence.Plan.Composition.Version;
+                        var candidate = result.Candidate;
+                        var version = candidate.Plan.Composition.Version;
                         output.WriteLine($"Verified Composition: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
-                        foreach (var item in coincidence.Items)
-                            output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Kind}\t{item.Diagnostic}");
-                        output.WriteLine("Preview only. No IIS, files or application configuration changed.");
-                        return coincidence.AllCreation ? 0 : Fail("Standalone installation is not a clean creation candidate for every application.");
-                    }, Fail: e => Fail("Standalone inspection failed: " + e));
+                        foreach (var item in candidate.Decisions)
+                            output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Target.Address.Value}\t{item.Operation.Value}\t{item.Explanation}");
+                        output.WriteLine("Preview only; any conserved installations keep their original paths, ports, processes and origin manifests.");
+                        if (candidate.AllConserved)
+                        {
+                            output.WriteLine("All pinned applications are verified as conserved; there is nothing to install.");
+                            return 0;
+                        }
+                        return candidate.HasBlocks
+                            ? Fail("One or more Standalone resources have unverified origin, incorrect bindings or conflicting targets. No install is authorized.")
+                            : 0;
+                    }, Fail: e => Fail("Standalone differential inspection failed: " + e));
             }
             catch (Exception)
             {
