@@ -135,7 +135,7 @@ public sealed class SingleServiceInitTests
         {
             var webConfig = Path.Combine(directory, "web.config");
             File.WriteAllText(webConfig,
-                "<configuration><system.webServer><aspNetCore processPath=\\\"dotnet\\\" arguments=\\\".\\\\Gateway.dll\\\" /></system.webServer></configuration>");
+                """<configuration><system.webServer><aspNetCore processPath="dotnet" arguments=".\Gateway.dll" /></system.webServer></configuration>""");
             var plan = Require(SingleServiceInitPlan.Transform(new(
                 Version(repository),
                 Require(WindowsInstallDirectory.Transform(new(@"C:\inetpub\Serviu"))),
