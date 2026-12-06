@@ -114,6 +114,44 @@ public sealed class SingleServiceInitTests
         Assert.Equal("http", finalDoc.RootElement.GetProperty("Targets")[0].GetProperty("Scheme").GetString());
     }
 
+    [Theory]
+    [InlineData("atom-dev-serviu/api-gateway-security", true)]
+    [InlineData("atom-dev-serviu/api-gateway-segurity", true)]
+    [InlineData("atom-dev-serviu/other-service", false)]
+    public void Gateway_uses_the_renamed_repository_identity(string repository, bool gateway)
+    {
+        Assert.Equal(gateway,
+            Publisher.Grounding.SingleServiceInitialization.IsGateway(Version(repository)));
+    }
+
+    [Theory]
+    [InlineData("atom-dev-serviu/api-gateway-security")]
+    [InlineData("atom-dev-serviu/api-gateway-segurity")]
+    public void Gateway_template_includes_passthrough_and_survives_exact_copy_validation(string repository)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "app-publisher-gateway-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var webConfig = Path.Combine(directory, "web.config");
+            File.WriteAllText(webConfig,
+                "<configuration><system.webServer><aspNetCore processPath=\\\"dotnet\\\" arguments=\\\".\\\\Gateway.dll\\\" /></system.webServer></configuration>");
+            var plan = Require(SingleServiceInitPlan.Transform(new(
+                Version(repository),
+                Require(WindowsInstallDirectory.Transform(new(@"C:\\inetpub\\Serviu"))),
+                Require(LaboratoryPort.Transform(new(45100))), 45105)));
+            var baseline = Publisher.Grounding.SingleServiceInitialization.PrepareOperationalTemplate(plan, directory);
+            Assert.Equal(File.ReadAllText(webConfig), baseline);
+            Assert.Contains("GATEWAY_ACCESS_MODE", baseline, StringComparison.Ordinal);
+            Assert.Contains("passthrough", baseline, StringComparison.Ordinal);
+            Publisher.Grounding.SingleServiceInitialization.VerifyConfiguredWebConfig(baseline, webConfig, plan);
+            File.WriteAllText(webConfig, baseline.Replace("passthrough", "daily-code"));
+            Assert.Throws<InvalidDataException>(() =>
+                Publisher.Grounding.SingleServiceInitialization.VerifyConfiguredWebConfig(baseline, webConfig, plan));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static ResolvedPublicationTag Version(string repository)
     {
         var tag = Require(PublicationTag.Transform(new("v1.0.0.0-preview.1")));
