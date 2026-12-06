@@ -24,8 +24,9 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             throw new InvalidOperationException(failure.ToString()));
 
     public SingleServiceInitPlan Inspect(ResolvedPublicationTag version,
-        WindowsInstallDirectory root, LaboratoryPort firstPort)
+        WindowsInstallDirectory root, LaboratoryPort firstPort, Action<string>? reportStage = null)
     {
+        reportStage?.Invoke("IIS preflight");
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("Service init requires Windows x64 and IIS.");
         var repo = version.Repository.Value.Split('/');
@@ -38,12 +39,15 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             Name = repo[1],
             FirstPort = firstPort.Value
         });
+        reportStage?.Invoke("IIS PowerShell inspection");
         var output = StandalonePowerShell.Run(
             "Publisher.Grounding.SelectStandaloneServicePort.ps1", payload, 30_000,
             "Single-service IIS inspection rejected this target; no changes were made.");
+        reportStage?.Invoke("IIS port parse");
         if (!int.TryParse(output, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
             throw new InvalidDataException("IIS port inspection returned invalid evidence.");
+        reportStage?.Invoke("IIS semantic plan validation");
         return Require(SingleServiceInitPlan.Transform(new(version, root, firstPort, port)));
     }
 
