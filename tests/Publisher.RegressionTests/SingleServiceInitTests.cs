@@ -84,6 +84,36 @@ public sealed class SingleServiceInitTests
         Assert.DoesNotContain("exit 128", message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Init_IIS_payloads_serialize_with_generated_metadata_without_reflection()
+    {
+        var selected = System.Text.Json.JsonSerializer.Serialize(
+            new Publisher.Grounding.SingleServicePortSelectionInput(
+                @"C:\inetpub\Serviu", "api-gateway-security", 45100),
+            Publisher.Grounding.PublisherIisJson.Default.SingleServicePortSelectionInput);
+        using var selectedDoc = System.Text.Json.JsonDocument.Parse(selected);
+        Assert.Equal(45100, selectedDoc.RootElement.GetProperty("FirstPort").GetInt32());
+
+        var provisioning = System.Text.Json.JsonSerializer.Serialize(
+            new Publisher.Grounding.SingleServiceProvisionInput(@"C:\inetpub\Serviu", null,
+                [new Publisher.Grounding.SingleServiceProvisionSite(
+                    "api-gateway-security", "api-gateway-security",
+                    @"C:\inetpub\Serviu\api-gateway-security", 45105)]),
+            Publisher.Grounding.PublisherIisJson.Default.SingleServiceProvisionInput);
+        using var provisionDoc = System.Text.Json.JsonDocument.Parse(provisioning);
+        Assert.Equal("api-gateway-security",
+            provisionDoc.RootElement.GetProperty("Sites")[0].GetProperty("Name").GetString());
+
+        var finalization = System.Text.Json.JsonSerializer.Serialize(
+            new Publisher.Grounding.SingleServiceFinalizeInput(@"C:\inetpub\Serviu",
+                [new Publisher.Grounding.SingleServiceFinalizeTarget(
+                    "api-gateway-security", @"C:\inetpub\Serviu\api-gateway-security",
+                    45105, "http", null)]),
+            Publisher.Grounding.PublisherIisJson.Default.SingleServiceFinalizeInput);
+        using var finalDoc = System.Text.Json.JsonDocument.Parse(finalization);
+        Assert.Equal("http", finalDoc.RootElement.GetProperty("Targets")[0].GetProperty("Scheme").GetString());
+    }
+
     private static ResolvedPublicationTag Version(string repository)
     {
         var tag = Require(PublicationTag.Transform(new("v1.0.0.0-preview.1")));
