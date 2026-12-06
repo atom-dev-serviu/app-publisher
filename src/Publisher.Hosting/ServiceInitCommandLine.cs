@@ -45,7 +45,7 @@ internal static class ServiceInitCommandLine
                         throw new InvalidOperationException(e.ToString()));
                 stage = "IIS target/port inspection";
                 var installer = new SingleServiceInitialization(gcm);
-                var candidate = installer.Inspect(version, requested.root, requested.seed);
+                var candidate = installer.Inspect(version, requested.root, requested.seed, phase => stage = phase);
                 output.WriteLine($"Verified single-service source: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
                 output.WriteLine($"{candidate.Name}\t{candidate.Destination}\t{candidate.Address}\tInstall");
                 if (!apply)
@@ -100,9 +100,10 @@ internal static class ServiceInitCommandLine
         if (stage == "tag resolution")
             return "Service init preview failed at tag resolution (" + error.GetType().Name +
                 "). Verify the requested tag is the latest eligible publication tag.";
-        if (stage == "IIS target/port inspection")
-            return "Service init preview failed at IIS target/port inspection (" + error.GetType().Name +
-                "). Check elevated Windows/IIS tools, ASP.NET Core Hosting Bundle, target directory, and free ports.";
+        if (stage == "IIS preflight" || stage == "IIS PowerShell inspection" ||
+            stage == "IIS port parse" || stage == "IIS semantic plan validation")
+            return "Service init preview failed at " + stage + " (" + error.GetType().Name +
+                "). Inspect this stage; no IIS changes were made.";
         return "Service init preview failed before installation (" + error.GetType().Name + ").";
     }
 }
