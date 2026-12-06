@@ -53,6 +53,22 @@ Comprobar que el último evento del intento sea `Succeeded`, que cada manifiesto
 
 **Inicio tras reinicio:** `ServerAutoStart` y `AutoStart` hacen que IIS intente iniciar sitios y pools al arrancar Windows. No se activa `AlwaysRunning` ni `preloadEnabled`: la aplicación ASP.NET Core puede comenzar a atender con la primera solicitud. La prueba automática inspecciona los flags persistidos; **no equivale a un ensayo de reinicio de máquina**, que debe hacerse aparte en un laboratorio controlado.
 
+## Differential installations sharing previously installed participants
+
+The same `install` entrypoint now supports a Composition that needs both **Conserve** and **Install**, with no prior profile/binding registration. For example, after a verified Standalone Landing installation:
+
+```powershell
+.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-gcm
+```
+
+Use the **same authorized deployment root, environment and initial port seed** as the existing installation. The preview verifies the original manifest and its successful Standalone journal, reads the actual isolated IIS port for each conserved owner, and reserves that port. It assigns a distinct available port to each new owner, so adding Account Management does not shift the four existing ports. Check the resulting per-resource `Conserve`/`Install` classifications and addresses, not merely the number of resources.
+
+Only after a clean preview and a separate operator authorization, `--apply` builds and provisions the `Install` owners and asks for the configuration of **only those new applications**. It revalidates every conserved participant, probes health and checks non-configuration file hashes before and after. It does not copy/restart existing Hosting, rewrite its `publisher.manifest.json`, or rewrite the original journal.
+
+Any `Block`, unknown/failed original attempt, changed participant tag or commit, missing manifest, inconsistent IIS binding/port, missing or stopped worker, unexpected symlink or occupied target forbids publication. `Update` to a new commit remains unsupported. A successful differential attempt is recorded in the same `ROOT\.publisher\attempts` directory, under the same exclusive lock, with its own `ConservedVerified` evidence.
+
+**Do not use this command to repair an `InterventionRequired` initial attempt.** In particular, the earlier local failed initial attempt described in the standalone checkpoint must be reconciled manually; this path never deletes or adopts its remnants. Do not enable real SERVIU deployment merely because the synthetic Windows laboratory passes.
+
 ## 5. Fallas y recuperación
 
 Ante `InterventionRequired`, un journal sin `Succeeded`, un snapshot `.tmp` abandonado o cualquier coincidencia falsa:

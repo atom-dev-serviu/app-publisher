@@ -40,3 +40,9 @@ El estado definitivo de Windows y Ubuntu se obtiene en el [CI del PR #2](https:/
 - No se habilitan `Update` de Account Service, migraciones SQL ni rollback post-handoff.
 
 **Siguiente realización:** adaptar el executor a IIS **efímero y aislado** con una sola instalación nueva; revalidar conservación antes y después sin exponer configuración efectiva; certificar que los cuatro recursos conservados no fueron copiados ni reiniciados; incorporar éxito diferencial como procedencia de instalación sin romper Corte 01. No habilitar publicación real antes de cerrar esas evidencias.
+
+## Reconciliación con el instalador vigente de main
+
+A partir del merge de PR #9, el camino operativo corresponde a `install OWNER/REPO TAG ENV --root ... --first-port ...`, con journal en `ROOT\\.publisher\\attempts`. Las entidades del 08D y sus efectos simulados quedan como trayectoria experimental del modelo anterior basado en perfiles. **No se trasladan automáticamente sus intentos ni sus garantías al nuevo journal.**
+
+El Incremento 08E establece la adaptación autónoma a Standalone: inspección/reconciliación de puertos, `Conserve` justificado por manifiesto + journal original `Succeeded`, efectos IIS limitados a `Install`, conservación de procesos y destinos preexistentes, y pruebas de laboratorio. Véase [08E](08e-standalone-differential-reconciliation.md).
