@@ -138,7 +138,7 @@ public sealed class SingleServiceInitTests
                 "<configuration><system.webServer><aspNetCore processPath=\\\"dotnet\\\" arguments=\\\".\\\\Gateway.dll\\\" /></system.webServer></configuration>");
             var plan = Require(SingleServiceInitPlan.Transform(new(
                 Version(repository),
-                Require(WindowsInstallDirectory.Transform(new(@"C:\\inetpub\\Serviu"))),
+                Require(WindowsInstallDirectory.Transform(new(@"C:\inetpub\Serviu"))),
                 Require(LaboratoryPort.Transform(new(45100))), 45105)));
             var baseline = Publisher.Grounding.SingleServiceInitialization.PrepareOperationalTemplate(plan, directory);
             Assert.Equal(File.ReadAllText(webConfig), baseline);
