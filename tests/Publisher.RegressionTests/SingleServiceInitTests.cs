@@ -39,7 +39,7 @@ public sealed class SingleServiceInitTests
     public void Rejects_repository_names_unsafe_for_IIS()
     {
         var result = SingleServiceInitPlan.Transform(new(
-            Version("atom-dev-serviu/NotAValidSiteName"),
+            Version("atom-dev-serviu/invalid_service_name"),
             Require(WindowsInstallDirectory.Transform(new(@"C:\inetpub\Serviu"))),
             Require(LaboratoryPort.Transform(new(45100))), 45105));
         Assert.True(result.IsFail);
