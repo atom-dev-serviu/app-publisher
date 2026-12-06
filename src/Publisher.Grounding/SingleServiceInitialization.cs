@@ -15,7 +15,7 @@ namespace Publisher.Grounding;
 // This path provisions exactly one HTTP loopback site, without DNS/TLS bindings.
 public sealed class SingleServiceInitialization(bool useGitCredentialManager = false)
 {
-    private static bool IsGateway(ResolvedPublicationTag version) =>
+    internal static bool IsGateway(ResolvedPublicationTag version) =>
         version.Repository.Value is "atom-dev-serviu/api-gateway-security" or
             "atom-dev-serviu/api-gateway-segurity";
 
@@ -227,7 +227,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             throw new IOException("The tagged standalone Web project failed .NET preparation.");
     }
 
-    private static string PrepareOperationalTemplate(SingleServiceInitPlan plan, string directory)
+    internal static string PrepareOperationalTemplate(SingleServiceInitPlan plan, string directory)
     {
         var path = Path.Combine(directory, "web.config");
         if (!File.Exists(path)) throw new IOException("Published ASP.NET Core service lacks web.config.");
@@ -270,7 +270,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         return XDocument.Load(reader);
     }
 
-    private static void VerifyConfiguredWebConfig(string initial,
+    internal static void VerifyConfiguredWebConfig(string initial,
         string file, SingleServiceInitPlan plan)
     {
         // The gateway has no owner handoff: the installed web.config must
