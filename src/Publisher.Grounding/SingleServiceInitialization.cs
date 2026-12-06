@@ -276,21 +276,25 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         // The gateway has no owner handoff: the installed web.config must
         // match the exact persisted publication template. This also avoids
         // false mismatches caused by an intermediate XML ToString round-trip.
-        if (IsGateway(plan.Version) &&
-            !string.Equals(initial, File.ReadAllText(file), StringComparison.Ordinal))
-            throw new InvalidDataException("Gateway web.config differs from the approved publication template.");
-        var before = XDocument.Parse(initial);
-        var after = ReadWebConfig(file);
-        if (!XNode.DeepEquals(before, after))
-            throw new InvalidDataException("Service web.config changed outside the approved publication template.");
         if (IsGateway(plan.Version))
         {
+            if (!string.Equals(initial, File.ReadAllText(file), StringComparison.Ordinal))
+                throw new InvalidDataException("Gateway web.config differs from the approved publication template.");
+            // Exact file identity already proves no post-publication modification.
+            // Avoid a redundant XDocument.Parse/XmlReader.Load comparison: differing
+            // whitespace/declaration behavior can reject an identical persisted file.
+            var after = ReadWebConfig(file);
             var mode = after.Descendants("environmentVariable")
                 .Where(x => (string?)x.Attribute("name") == "GATEWAY_ACCESS_MODE")
                 .Select(x => (string?)x.Attribute("value")).SingleOrDefault();
             if (mode != "passthrough")
                 throw new InvalidDataException("Gateway on IIS must explicitly use passthrough mode.");
+            return;
         }
+        var before = XDocument.Parse(initial);
+        var configured = ReadWebConfig(file);
+        if (!XNode.DeepEquals(before, configured))
+            throw new InvalidDataException("Service web.config changed outside the approved publication template.");
     }
 
     private static ImmutableArray<ArtifactFileObservation> ObserveArtifact(string directory)
