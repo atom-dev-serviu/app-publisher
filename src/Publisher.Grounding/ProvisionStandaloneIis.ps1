@@ -130,14 +130,56 @@ try {
     $manager.Dispose()
     $manager = $null
 
-    # Direct .NET Framework ACL APIs are available in Windows PowerShell 5.1
-    # even if Microsoft.PowerShell.Security cannot load its extended type data.
-    # Avoid Get-Acl / Set-Acl (and module autoloading) entirely.
+    # IIS APPPOOL identities are virtual accounts. Immediately after IIS
+    # CommitChanges, Windows may not yet resolve the newly created pool SID.
+    # Resolve each exact pool identity with bounded retries; never grant a
+    # broader principal as a fallback. Reuse that verified SID for ACL checks.
+    # Direct .NET Framework ACL APIs work in Windows PowerShell 5.1 without
+    # importing Security modules.
+    $stage = 'ACL identity resolution'
+    $poolSids = @{}
+    $persistedManager = [Microsoft.Web.Administration.ServerManager]::new()
+    try {
+        foreach ($candidate in $sites) {
+            $name = [string]$candidate.Pool
+            $persisted = $persistedManager.ApplicationPools[$name]
+            if ($null -eq $persisted -or
+                $persisted.ProcessModel.IdentityType -ne
+                    [Microsoft.Web.Administration.ProcessModelIdentityType]::ApplicationPoolIdentity) {
+                throw 'The committed pool identity does not match the verified installation plan.'
+            }
+        }
+    } finally {
+        $persistedManager.Dispose()
+    }
+    foreach ($candidate in $sites) {
+        $name = [string]$candidate.Pool
+        $account = [Security.Principal.NTAccount]::new('IIS AppPool\' + $name)
+        $sid = $null
+        for ($attempt = 0; $attempt -lt 8; $attempt++) {
+            try {
+                $sid = $account.Translate([Security.Principal.SecurityIdentifier])
+                break
+            } catch {
+                # PowerShell may wrap IdentityNotMappedException in a
+                # MethodInvocationException. Any other failure is not transient.
+                $cause = $_.Exception
+                while ($null -ne $cause.InnerException) { $cause = $cause.InnerException }
+                if ($cause -isnot [Security.Principal.IdentityNotMappedException]) { throw }
+                if ($attempt -eq 7) { throw }
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        if ($null -eq $sid -or -not $sid.Value.StartsWith('S-1-5-82-', [StringComparison]::Ordinal)) {
+            throw 'Pool account did not resolve to an IIS application pool SID.'
+        }
+        $poolSids[$name] = $sid
+    }
+
     $stage = 'ACL'
     foreach ($candidate in $sites) {
         $path = [string]$candidate.Path
-        $account = [Security.Principal.NTAccount]::new('IIS AppPool\' + [string]$candidate.Pool)
-        $sid = $account.Translate([Security.Principal.SecurityIdentifier])
+        $sid = $poolSids[[string]$candidate.Pool]
         $rule = [Security.AccessControl.FileSystemAccessRule]::new(
             $sid,
             [Security.AccessControl.FileSystemRights]::ReadAndExecute,
@@ -153,8 +195,7 @@ try {
     $stage = 'verify ACL'
     foreach ($candidate in $sites) {
         $path = [string]$candidate.Path
-        $sid = [Security.Principal.NTAccount]::new('IIS AppPool\' + [string]$candidate.Pool).
-            Translate([Security.Principal.SecurityIdentifier])
+        $sid = $poolSids[[string]$candidate.Pool]
         $acl = [IO.Directory]::GetAccessControl($path)
         $matchingRules = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
             Where-Object {

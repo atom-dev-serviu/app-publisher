@@ -15,31 +15,36 @@ namespace Publisher.Grounding;
 // This path provisions exactly one HTTP loopback site, without DNS/TLS bindings.
 public sealed class SingleServiceInitialization(bool useGitCredentialManager = false)
 {
+    internal static bool IsGateway(ResolvedPublicationTag version) =>
+        version.Repository.Value is "atom-dev-serviu/api-gateway-security" or
+            "atom-dev-serviu/api-gateway-segurity";
+
     private static T Require<T>(Fin<T> result) =>
         result.Match(Succ: value => value, Fail: failure =>
             throw new InvalidOperationException(failure.ToString()));
 
     public SingleServiceInitPlan Inspect(ResolvedPublicationTag version,
-        WindowsInstallDirectory root, LaboratoryPort firstPort)
+        WindowsInstallDirectory root, LaboratoryPort firstPort, Action<string>? reportStage = null)
     {
+        reportStage?.Invoke("IIS preflight");
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("Service init requires Windows x64 and IIS.");
         var repo = version.Repository.Value.Split('/');
         if (repo.Length != 2 || repo[1].Length is < 1 or > 64 ||
             !repo[1].All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'))
             throw new InvalidDataException("Repository name cannot identify an IIS site.");
-        var payload = JsonSerializer.Serialize(new
-        {
-            Root = root.Value,
-            Name = repo[1],
-            FirstPort = firstPort.Value
-        });
+        var payload = JsonSerializer.Serialize(
+            new SingleServicePortSelectionInput(root.Value, repo[1], firstPort.Value),
+            PublisherIisJson.Default.SingleServicePortSelectionInput);
+        reportStage?.Invoke("IIS PowerShell inspection");
         var output = StandalonePowerShell.Run(
             "Publisher.Grounding.SelectStandaloneServicePort.ps1", payload, 30_000,
             "Single-service IIS inspection rejected this target; no changes were made.");
+        reportStage?.Invoke("IIS port parse");
         if (!int.TryParse(output, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
             throw new InvalidDataException("IIS port inspection returned invalid evidence.");
+        reportStage?.Invoke("IIS semantic plan validation");
         return Require(SingleServiceInitPlan.Transform(new(version, root, firstPort, port)));
     }
 
@@ -75,14 +80,11 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             // No IIS mutation until source and all file digests are prepared.
             Revalidate(accepted);
             journal.Record("ProvisioningStarted");
-            var provision = JsonSerializer.Serialize(new
-            {
-                Root = accepted.Root.Value,
-                CertificateThumbprint = (string?)null,
-                Sites = new[] { new {
-                    Name = accepted.Name, Pool = accepted.Name,
-                    Path = accepted.Destination, Port = accepted.Port } }
-            });
+            var provision = JsonSerializer.Serialize(
+                new SingleServiceProvisionInput(accepted.Root.Value, null,
+                    [new SingleServiceProvisionSite(accepted.Name, accepted.Name,
+                        accepted.Destination, accepted.Port)]),
+                PublisherIisJson.Default.SingleServiceProvisionInput);
             if (StandalonePowerShell.Run("Publisher.Grounding.ProvisionStandaloneIis.ps1",
                     provision, 120_000, "Single-service IIS provisioning failed.") != "STANDALONE_IIS_CREATED")
                 throw new IOException("IIS provisioning returned no success evidence.");
@@ -97,13 +99,17 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
 
             journal.Record("ConfigurationHandoffStarted");
             var editable = Path.Combine(accepted.Destination, "web.config");
-            var gateway = accepted.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity";
+            var gateway = IsGateway(accepted.Version);
             if (!gateway && !confirmConfiguration([editable]))
                 throw new OperationCanceledException("Owner did not confirm service configuration.");
+            journal.Record("ConfigurationArtifactVerificationStarted");
             materializer.VerifyAfterConfiguration(
                 Require(DeploymentEnvironment.Transform(new("Staging"))),
                 allowWebConfigHandoff: !gateway);
+            journal.Record("ConfigurationArtifactVerified");
+            journal.Record("ConfigurationWebConfigVerificationStarted");
             VerifyConfiguredWebConfig(initialWebConfig, editable, accepted);
+            journal.Record("ConfigurationWebConfigVerified");
             journal.Record("ConfigurationConfirmed");
 
             journal.Record("StartRequested");
@@ -113,14 +119,11 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             journal.Record("HealthVerified");
 
             journal.Record("AutoStartFinalizationStarted");
-            var finalization = JsonSerializer.Serialize(new
-            {
-                Root = accepted.Root.Value,
-                Targets = new[] { new {
-                    SiteName = accepted.Name, Path = accepted.Destination,
-                    Port = accepted.Port, Scheme = "http",
-                    CertificateThumbprint = (string?)null } }
-            });
+            var finalization = JsonSerializer.Serialize(
+                new SingleServiceFinalizeInput(accepted.Root.Value,
+                    [new SingleServiceFinalizeTarget(accepted.Name, accepted.Destination,
+                        accepted.Port, "http", null)]),
+                PublisherIisJson.Default.SingleServiceFinalizeInput);
             if (StandalonePowerShell.Run("Publisher.Grounding.FinalizeStandaloneIis.ps1",
                     finalization, 120_000, "Single-service IIS startup finalization failed.") !=
                 "STANDALONE_IIS_AUTOSTART_ENABLED")
@@ -224,7 +227,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             throw new IOException("The tagged standalone Web project failed .NET preparation.");
     }
 
-    private static string PrepareOperationalTemplate(SingleServiceInitPlan plan, string directory)
+    internal static string PrepareOperationalTemplate(SingleServiceInitPlan plan, string directory)
     {
         var path = Path.Combine(directory, "web.config");
         if (!File.Exists(path)) throw new IOException("Published ASP.NET Core service lacks web.config.");
@@ -247,14 +250,17 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
                 new XAttribute("name", name), new XAttribute("value", value)));
         }
         Set("ASPNETCORE_ENVIRONMENT", "Staging");
-        if (plan.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity")
+        if (IsGateway(plan.Version))
         {
             Set("GATEWAY_ACCESS_MODE", "passthrough");
         }
         xml.Save(path);
         var settings = Path.Combine(directory, "appsettings.Staging.json");
         if (!File.Exists(settings)) File.WriteAllText(settings, "{}");
-        return xml.ToString(SaveOptions.DisableFormatting);
+        // Keep the exact persisted representation as the comparison baseline.
+        // XDocument.ToString does not guarantee the same declaration/format
+        // as XDocument.Save, even though the resulting XML is valid.
+        return File.ReadAllText(path);
     }
 
     private static XDocument ReadWebConfig(string file)
@@ -264,21 +270,31 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         return XDocument.Load(reader);
     }
 
-    private static void VerifyConfiguredWebConfig(string initial,
+    internal static void VerifyConfiguredWebConfig(string initial,
         string file, SingleServiceInitPlan plan)
     {
-        var before = XDocument.Parse(initial);
-        var after = ReadWebConfig(file);
-        if (!XNode.DeepEquals(before, after))
-            throw new InvalidDataException("Service web.config changed outside the approved publication template.");
-        if (plan.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity")
+        // The gateway has no owner handoff: the installed web.config must
+        // match the exact persisted publication template. This also avoids
+        // false mismatches caused by an intermediate XML ToString round-trip.
+        if (IsGateway(plan.Version))
         {
+            if (!string.Equals(initial, File.ReadAllText(file), StringComparison.Ordinal))
+                throw new InvalidDataException("Gateway web.config differs from the approved publication template.");
+            // Exact file identity already proves no post-publication modification.
+            // Avoid a redundant XDocument.Parse/XmlReader.Load comparison: differing
+            // whitespace/declaration behavior can reject an identical persisted file.
+            var after = ReadWebConfig(file);
             var mode = after.Descendants("environmentVariable")
                 .Where(x => (string?)x.Attribute("name") == "GATEWAY_ACCESS_MODE")
                 .Select(x => (string?)x.Attribute("value")).SingleOrDefault();
             if (mode != "passthrough")
                 throw new InvalidDataException("Gateway on IIS must explicitly use passthrough mode.");
+            return;
         }
+        var before = XDocument.Parse(initial);
+        var configured = ReadWebConfig(file);
+        if (!XNode.DeepEquals(before, configured))
+            throw new InvalidDataException("Service web.config changed outside the approved publication template.");
     }
 
     private static ImmutableArray<ArtifactFileObservation> ObserveArtifact(string directory)
@@ -343,19 +359,23 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     {
         var file = Path.Combine(plan.Destination, "publisher.service-manifest.json");
         if (File.Exists(file)) throw new IOException("Service manifest already exists.");
-        var json = JsonSerializer.Serialize(new
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
         {
-            schemaVersion = 1,
-            kind = "StandaloneServiceInit",
-            repository = plan.Version.Repository.Value,
-            tag = plan.Version.Tag.Value,
-            commit = plan.Version.TargetObject.Value,
-            site = plan.Name, port = plan.Port,
-            attemptId = attempt.ToString("N")
-        }, new JsonSerializerOptions { WriteIndented = true });
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", 1);
+            writer.WriteString("kind", "StandaloneServiceInit");
+            writer.WriteString("repository", plan.Version.Repository.Value);
+            writer.WriteString("tag", plan.Version.Tag.Value);
+            writer.WriteString("commit", plan.Version.TargetObject.Value);
+            writer.WriteString("site", plan.Name);
+            writer.WriteNumber("port", plan.Port);
+            writer.WriteString("attemptId", attempt.ToString("N"));
+            writer.WriteEndObject();
+            writer.Flush();
+        }
         using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
-        output.Write(bytes);
+        buffer.WriteTo(output);
         output.Flush(flushToDisk: true);
     }
 }

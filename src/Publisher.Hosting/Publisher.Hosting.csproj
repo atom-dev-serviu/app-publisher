@@ -8,6 +8,9 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Publisher.RegressionTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Publisher.Grounding/Publisher.Grounding.csproj" />
   </ItemGroup>
 </Project>
