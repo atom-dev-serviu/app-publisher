@@ -27,7 +27,7 @@ public sealed class StandaloneCommandTests
             "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
             "--apply", "--apply"], output, error));
         Assert.Empty(output.ToString());
-        Assert.Contains("Specify exactly one", error.ToString());
+        Assert.Contains("--github-token-stdin", error.ToString());
     }
 
     [Fact]
@@ -39,6 +39,44 @@ public sealed class StandaloneCommandTests
             "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "not-a-port",
             "--apply"], output, error));
         Assert.Empty(output.ToString());
+    }
+
+    [Fact]
+    public void Standalone_requires_both_credential_channels_before_source_access()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        string[] args = ["install", "example/composition", "v0.1", "Staging",
+            "--root", @"D:\Serviu\Publishing", "--first-port", "45100"];
+        Assert.Equal(2, CommandLine.Run(args, output, error));
+        Assert.Contains("--github-token-stdin", error.ToString());
+        error.GetStringBuilder().Clear();
+        Assert.Equal(2, CommandLine.Run([.. args, "--github-gcm",
+            "--nuget-credentials-stdin", "GitHub"], output, error));
+        Assert.Contains("forbidden", error.ToString());
+        error.GetStringBuilder().Clear();
+        Assert.Equal(2, CommandLine.Run([.. args, "--github-token-stdin",
+            "--nuget-credentials-stdin", "GitHub",
+            "--nuget-credentials-stdin", "github"], output, error));
+        Assert.Contains("once", error.ToString());
+    }
+
+    [Fact]
+    public void Standalone_does_not_echo_explicit_secret_values()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        string[] args = ["install", "example/composition", "v0.1", "Staging",
+            "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
+            "--github-token-stdin", "--nuget-credentials-stdin", "GitHub"];
+        Assert.Equal(2, CommandLine.Run(args, output, error, new StringReader("\n")));
+        Assert.Contains("fine-grained PAT is required", error.ToString());
+        error.GetStringBuilder().Clear();
+        Assert.Equal(2, CommandLine.Run(args, output, error,
+            new StringReader("synthetic-repo-secret\nuser\n")));
+        Assert.Contains("Missing or invalid explicit GitHub Packages", error.ToString());
+        Assert.DoesNotContain("synthetic-repo-secret", error.ToString());
+        Assert.DoesNotContain("synthetic-repo-secret", output.ToString());
     }
 
     [Fact]

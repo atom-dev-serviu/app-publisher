@@ -12,7 +12,8 @@ namespace Publisher.Grounding;
 public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
-    Action<string>? syntheticIisDiagnostic = null)
+    Action<string>? syntheticIisDiagnostic = null,
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null)
 {
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
@@ -30,7 +31,7 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
         RequireCleanCandidate(plan);
         using var journal = StandalonePublicationJournal.Open(plan);
         var registry = createRegistry?.Invoke() ??
-            new PreparationWorkspaceRegistry(useGitCredentialManager: useGitCredentialManager);
+            new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager);
         try
         {
             journal.Record("PreparationStarted");
@@ -39,7 +40,8 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             if (workspace.Composition != plan.Composition)
                 throw new IOException("Verified source differs from the accepted standalone plan.");
             journal.Record("PinnedSourceAcquired");
-            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
+                nugetCredentials: nugetCredentials);
             var prepared = new List<PreparedApplication>();
             foreach (var resource in plan.Composition.Topology.StartupOrder)
             {

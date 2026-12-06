@@ -16,21 +16,33 @@ internal static class StandaloneCommandLine
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
         if (args.Length < 8 || args[0] != "install")
-            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
+            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT --github-token-stdin --nuget-credentials-stdin SOURCE [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
         var options = args.Skip(4).ToArray();
         bool apply = options.Contains("--apply");
         var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
         var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
         var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
-        bool gcm = options.Contains("--github-gcm");
+        var feeds = new List<string>();
+        var regularOptions = new List<string>();
+        for (int index = 0; index < options.Length; index++)
+        {
+            if (options[index] == "--nuget-credentials-stdin")
+            {
+                if (++index >= options.Length || !NuGetBuildCredentials.ValidSource(options[index]) ||
+                    feeds.Contains(options[index], StringComparer.OrdinalIgnoreCase))
+                    return Fail("Each NuGet source must be named once after --nuget-credentials-stdin.");
+                feeds.Add(options[index]);
+            }
+            else regularOptions.Add(options[index]);
+        }
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            options.Count(x => x == "--github-gcm") > 1 ||
-            options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (gcm ? 1 : 0) + (apply ? 1 : 0) + cert.Length ||
+            regularOptions.Count(x => x == "--github-token-stdin") != 1 || feeds.Count == 0 ||
+            regularOptions.Contains("--github-gcm") || regularOptions.Count(x => x == "--apply") > 1 ||
+            regularOptions.Count != 5 + (apply ? 1 : 0) + cert.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
-            return Fail("Specify exactly one --root and --first-port and optional --github-gcm or HTTPS certificate reference.");
+            return Fail("Specify --root, --first-port, --github-token-stdin and --nuget-credentials-stdin SOURCE; --github-gcm is forbidden for Standalone.");
         var certificate = cert.Length == 0
             ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
             : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
@@ -44,23 +56,30 @@ internal static class StandaloneCommandLine
                      select (repository, tag, environment, destination, first, https);
         return parsed.Match(Succ: request =>
         {
+            // No secrets in argv or journals. The first prompt is the repository
+            // fine-grained PAT, followed by feed username and classic package PAT.
+            var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
+            if (!CommandLine.ValidSecret(token))
+                return Fail("A nonempty GitHub fine-grained PAT is required.");
+            using var nuget = CommandLine.ReadNuGetCredentials(feeds.ToArray(), input);
+            if (nuget is null) return Fail("Missing or invalid explicit GitHub Packages credentials.");
             try
             {
                 var source = new SourceDiscoveryAlgebra(
-                    new GitTagReader(useGitCredentialManager: gcm).Read,
-                    new TaggedCompositionInspector(useGitCredentialManager: gcm).Inspect);
+                    new GitTagReader(token).Read,
+                    new TaggedCompositionInspector(token).Inspect);
                 var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
                 var inspection = new InspectStandaloneInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
                 if (apply)
                 {
-                    var installer = new StandaloneIisInstaller(gcm, settings =>
+                    var installer = new StandaloneIisInstaller(false, settings =>
                     {
                         output.WriteLine("IIS sites and application artifacts were provisioned. Configure owner-managed settings in a separate terminal/editor:");
                         foreach (var setting in settings) output.WriteLine("  " + setting);
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
-                    });
+                    }, token: token, nugetCredentials: nuget);
                     var execution = new StandaloneExecutionAlgebra(runtime, installer.Install);
                     return ExecuteStandaloneInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>

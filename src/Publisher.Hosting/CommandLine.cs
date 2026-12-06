@@ -29,7 +29,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | install OWNER/REPO TAG ENV --root PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply] | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | install OWNER/REPO TAG ENV --root PATH --first-port PORT --github-token-stdin --nuget-credentials-stdin SOURCE [--https-certificate-thumbprint=THUMBPRINT] [--apply] | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
             return 0;
         }
 
@@ -637,7 +637,7 @@ public static class CommandLine
         return true;
     }
 
-    private static NuGetBuildCredentials? ReadNuGetCredentials(string[] sources, TextReader? input)
+    internal static NuGetBuildCredentials? ReadNuGetCredentials(string[] sources, TextReader? input)
     {
         var credentials = new NuGetBuildCredentials();
         bool complete = false;
@@ -676,12 +676,12 @@ public static class CommandLine
         return PlanLaboratoryProfile.Get(request).Run(new LaboratoryPlanningAlgebra(source));
     }
 
-    private static bool ValidSecret(string? value) =>
+    internal static bool ValidSecret(string? value) =>
         !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 
     // A caller may pipe the secret, or an operator may type it without terminal echo.
     // Never accept a credential as a literal command-line argument.
-    private static string? ReadSecret(TextReader? input, string prompt = "GitHub token (hidden): ")
+    internal static string? ReadSecret(TextReader? input, string prompt = "GitHub token (hidden): ")
     {
         if (input is not null || Console.IsInputRedirected) return (input ?? Console.In).ReadLine();
         Console.Error.Write(prompt);
