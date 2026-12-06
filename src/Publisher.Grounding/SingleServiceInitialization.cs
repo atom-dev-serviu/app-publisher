@@ -33,12 +33,9 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         if (repo.Length != 2 || repo[1].Length is < 1 or > 64 ||
             !repo[1].All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'))
             throw new InvalidDataException("Repository name cannot identify an IIS site.");
-        var payload = JsonSerializer.Serialize(new
-        {
-            Root = root.Value,
-            Name = repo[1],
-            FirstPort = firstPort.Value
-        });
+        var payload = JsonSerializer.Serialize(
+            new SingleServicePortSelectionInput(root.Value, repo[1], firstPort.Value),
+            PublisherIisJson.Default.SingleServicePortSelectionInput);
         reportStage?.Invoke("IIS PowerShell inspection");
         var output = StandalonePowerShell.Run(
             "Publisher.Grounding.SelectStandaloneServicePort.ps1", payload, 30_000,
@@ -83,14 +80,11 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             // No IIS mutation until source and all file digests are prepared.
             Revalidate(accepted);
             journal.Record("ProvisioningStarted");
-            var provision = JsonSerializer.Serialize(new
-            {
-                Root = accepted.Root.Value,
-                CertificateThumbprint = (string?)null,
-                Sites = new[] { new {
-                    Name = accepted.Name, Pool = accepted.Name,
-                    Path = accepted.Destination, Port = accepted.Port } }
-            });
+            var provision = JsonSerializer.Serialize(
+                new SingleServiceProvisionInput(accepted.Root.Value, null,
+                    [new SingleServiceProvisionSite(accepted.Name, accepted.Name,
+                        accepted.Destination, accepted.Port)]),
+                PublisherIisJson.Default.SingleServiceProvisionInput);
             if (StandalonePowerShell.Run("Publisher.Grounding.ProvisionStandaloneIis.ps1",
                     provision, 120_000, "Single-service IIS provisioning failed.") != "STANDALONE_IIS_CREATED")
                 throw new IOException("IIS provisioning returned no success evidence.");
@@ -121,14 +115,11 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             journal.Record("HealthVerified");
 
             journal.Record("AutoStartFinalizationStarted");
-            var finalization = JsonSerializer.Serialize(new
-            {
-                Root = accepted.Root.Value,
-                Targets = new[] { new {
-                    SiteName = accepted.Name, Path = accepted.Destination,
-                    Port = accepted.Port, Scheme = "http",
-                    CertificateThumbprint = (string?)null } }
-            });
+            var finalization = JsonSerializer.Serialize(
+                new SingleServiceFinalizeInput(accepted.Root.Value,
+                    [new SingleServiceFinalizeTarget(accepted.Name, accepted.Destination,
+                        accepted.Port, "http", null)]),
+                PublisherIisJson.Default.SingleServiceFinalizeInput);
             if (StandalonePowerShell.Run("Publisher.Grounding.FinalizeStandaloneIis.ps1",
                     finalization, 120_000, "Single-service IIS startup finalization failed.") !=
                 "STANDALONE_IIS_AUTOSTART_ENABLED")
@@ -351,19 +342,23 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     {
         var file = Path.Combine(plan.Destination, "publisher.service-manifest.json");
         if (File.Exists(file)) throw new IOException("Service manifest already exists.");
-        var json = JsonSerializer.Serialize(new
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
         {
-            schemaVersion = 1,
-            kind = "StandaloneServiceInit",
-            repository = plan.Version.Repository.Value,
-            tag = plan.Version.Tag.Value,
-            commit = plan.Version.TargetObject.Value,
-            site = plan.Name, port = plan.Port,
-            attemptId = attempt.ToString("N")
-        }, new JsonSerializerOptions { WriteIndented = true });
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", 1);
+            writer.WriteString("kind", "StandaloneServiceInit");
+            writer.WriteString("repository", plan.Version.Repository.Value);
+            writer.WriteString("tag", plan.Version.Tag.Value);
+            writer.WriteString("commit", plan.Version.TargetObject.Value);
+            writer.WriteString("site", plan.Name);
+            writer.WriteNumber("port", plan.Port);
+            writer.WriteString("attemptId", attempt.ToString("N"));
+            writer.WriteEndObject();
+            writer.Flush();
+        }
         using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
-        output.Write(bytes);
+        buffer.WriteTo(output);
         output.Flush(flushToDisk: true);
     }
 }
