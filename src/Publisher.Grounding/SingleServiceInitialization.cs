@@ -97,11 +97,12 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
 
             journal.Record("ConfigurationHandoffStarted");
             var editable = Path.Combine(accepted.Destination, "web.config");
-            if (!confirmConfiguration([editable]))
-                throw new OperationCanceledException("Owner did not confirm gateway configuration.");
+            var gateway = accepted.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity";
+            if (!gateway && !confirmConfiguration([editable]))
+                throw new OperationCanceledException("Owner did not confirm service configuration.");
             materializer.VerifyAfterConfiguration(
                 Require(DeploymentEnvironment.Transform(new("Staging"))),
-                allowWebConfigHandoff: true);
+                allowWebConfigHandoff: !gateway);
             VerifyConfiguredWebConfig(initialWebConfig, editable, accepted);
             journal.Record("ConfigurationConfirmed");
 
@@ -248,8 +249,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         Set("ASPNETCORE_ENVIRONMENT", "Staging");
         if (plan.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity")
         {
-            Set("GATEWAY_MASTER_SECRET", "CONFIGURE_BASE64_MASTER_SECRET");
-            Set("GATEWAY_UPSTREAM_URL", "CONFIGURE_HTTP_UPSTREAM_URL");
+            Set("GATEWAY_ACCESS_MODE", "passthrough");
         }
         xml.Save(path);
         var settings = Path.Combine(directory, "appsettings.Staging.json");
@@ -269,32 +269,16 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     {
         var before = XDocument.Parse(initial);
         var after = ReadWebConfig(file);
-        var keys = new HashSet<string>(StringComparer.Ordinal)
-            { "GATEWAY_MASTER_SECRET", "GATEWAY_UPSTREAM_URL" };
-        string? Value(string key) => after.Descendants("environmentVariable")
-            .Where(x => (string?)x.Attribute("name") == key)
-            .Select(x => (string?)x.Attribute("value")).SingleOrDefault();
+        if (!XNode.DeepEquals(before, after))
+            throw new InvalidDataException("Service web.config changed outside the approved publication template.");
         if (plan.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity")
         {
-            var master = Value("GATEWAY_MASTER_SECRET");
-            var upstream = Value("GATEWAY_UPSTREAM_URL");
-            byte[] secret;
-            try { secret = Convert.FromBase64String(master ?? ""); }
-            catch (FormatException) { throw new InvalidDataException("Gateway secret is not valid Base64."); }
-            if (secret.Length < 32 ||
-                !Uri.TryCreate(upstream, UriKind.Absolute, out var uri) ||
-                uri.Scheme != "http" || uri.Host != "127.0.0.1" ||
-                uri.Port is < 1024 or > 65535 || uri.Port == plan.Port ||
-                !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) ||
-                !string.IsNullOrEmpty(uri.Fragment))
-                throw new InvalidDataException("Gateway requires a private loopback HTTP upstream and a 32-byte secret.");
+            var mode = after.Descendants("environmentVariable")
+                .Where(x => (string?)x.Attribute("name") == "GATEWAY_ACCESS_MODE")
+                .Select(x => (string?)x.Attribute("value")).SingleOrDefault();
+            if (mode != "passthrough")
+                throw new InvalidDataException("Gateway on IIS must explicitly use passthrough mode.");
         }
-        foreach (var doc in new[] { before, after })
-            foreach (var entry in doc.Descendants("environmentVariable"))
-                if (keys.Contains((string?)entry.Attribute("name") ?? ""))
-                    entry.SetAttributeValue("value", "__OPERATOR_MANAGED__");
-        if (!XNode.DeepEquals(before, after))
-            throw new InvalidDataException("Gateway web.config changed outside the authorized secret/upstream values.");
     }
 
     private static ImmutableArray<ArtifactFileObservation> ObserveArtifact(string directory)
