@@ -14,7 +14,7 @@ namespace Publisher.StandaloneTests;
 
 // The only real-IIS test in this project. Runs exclusively on a disposable,
 // elevated Windows GitHub Actions runner with the host fixture enabled.
-public sealed class StandaloneWindowsIisTests
+public sealed partial class StandaloneWindowsIisTests
 {
     private static T Ok<T>(Fin<T> result) =>
         result.Match(Succ: x => x, Fail: e => throw new InvalidOperationException(e.ToString()));
