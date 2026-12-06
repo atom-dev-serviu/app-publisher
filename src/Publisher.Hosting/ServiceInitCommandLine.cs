@@ -33,14 +33,17 @@ internal static class ServiceInitCommandLine
                      select (repository, tag, root, seed);
         return parsed.Match(Succ: requested =>
         {
+            string stage = "Git tag discovery";
             try
             {
                 var reader = new GitTagReader(useGitCredentialManager: gcm);
                 var observed = reader.Read(requested.repository).Run();
+                stage = "tag resolution";
                 var version = ResolvedPublicationTag.Transform(new(
                     requested.repository, requested.tag, observed))
                     .Match(Succ: x => x, Fail: e =>
                         throw new InvalidOperationException(e.ToString()));
+                stage = "IIS target/port inspection";
                 var installer = new SingleServiceInitialization(gcm);
                 var candidate = installer.Inspect(version, requested.root, requested.seed);
                 output.WriteLine($"Verified single-service source: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
@@ -50,11 +53,12 @@ internal static class ServiceInitCommandLine
                     output.WriteLine("Preview only. Existing IIS sites and pools are unchanged.");
                     return 0;
                 }
+                stage = "installation";
                 var attempt = installer.Apply(candidate, paths =>
                 {
                     output.WriteLine("New IIS site provisioned. Configure these files outside Publisher:");
                     foreach (var path in paths) output.WriteLine("  " + path);
-                    output.WriteLine("For api-gateway-segurity set GATEWAY_MASTER_SECRET and a private GATEWAY_UPSTREAM_URL in web.config.");
+                    output.WriteLine("The gateway IIS template uses passthrough without a daily-code secret or mandatory upstream.");
                     output.WriteLine("Type CONFIGURED only after saving the settings. No other response proceeds.");
                     return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
                 });
@@ -66,8 +70,39 @@ internal static class ServiceInitCommandLine
                 // Avoid raw subprocess output or operator configuration in diagnostics.
                 return Fail(apply
                     ? "Service init did not complete (" + ex.GetType().Name + "). Inspect ROOT\\.publisher\\attempts and IIS before any retry."
-                    : "Service init preview failed (" + ex.GetType().Name + "). Check the tag, source access, IIS privileges, existing sites and available ports.");
+                    : DescribePreviewFailure(stage, ex, gcm));
             }
         }, Fail: e => Fail(e.ToString()));
+    }
+
+    // Only fixed, curated diagnostics are emitted. Git stderr and exception messages
+    // may contain remote/credential data and must never reach the operator output.
+    internal static string DescribePreviewFailure(string stage, Exception error, bool useGcm)
+    {
+        if (stage == "Git tag discovery")
+        {
+            if (error is InvalidOperationException git)
+            {
+                if (git.Message.Contains("Git Credential Manager is not installed", StringComparison.Ordinal))
+                    return "Service init preview failed at Git tag discovery: Git Credential Manager is unavailable. Check 'git credential-manager --version'.";
+                if (git.Message.Contains("No usable cached GitHub credential", StringComparison.Ordinal))
+                    return "Service init preview failed at Git tag discovery: no cached credential is accessible to Git Credential Manager in Publisher's isolated session.";
+                if (git.Message.Contains("GitHub rejected", StringComparison.Ordinal))
+                    return "Service init preview failed at Git tag discovery: GitHub denied the credential. Verify repository access for this terminal.";
+                if (git.Message.Contains("No Git credentials available", StringComparison.Ordinal) ||
+                    git.Message.Contains("GitHub requires authentication", StringComparison.Ordinal))
+                    return "Service init preview failed at Git tag discovery: authentication unavailable under Publisher's isolated Git configuration. For private repositories use --github-gcm.";
+            }
+            return "Service init preview failed at Git tag discovery (" + error.GetType().Name +
+                "). Publisher isolates Git credentials; interactive git ls-remote does not establish that this session can authenticate. " +
+                (useGcm ? "Check the cached Git Credential Manager identity." : "Try --github-gcm for private repositories.");
+        }
+        if (stage == "tag resolution")
+            return "Service init preview failed at tag resolution (" + error.GetType().Name +
+                "). Verify the requested tag is the latest eligible publication tag.";
+        if (stage == "IIS target/port inspection")
+            return "Service init preview failed at IIS target/port inspection (" + error.GetType().Name +
+                "). Check elevated Windows/IIS tools, ASP.NET Core Hosting Bundle, target directory, and free ports.";
+        return "Service init preview failed before installation (" + error.GetType().Name + ").";
     }
 }
