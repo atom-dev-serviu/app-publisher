@@ -15,6 +15,10 @@ namespace Publisher.Grounding;
 // This path provisions exactly one HTTP loopback site, without DNS/TLS bindings.
 public sealed class SingleServiceInitialization(bool useGitCredentialManager = false)
 {
+    private static bool IsGateway(ResolvedPublicationTag version) =>
+        version.Repository.Value is "atom-dev-serviu/api-gateway-security" or
+            "atom-dev-serviu/api-gateway-segurity";
+
     private static T Require<T>(Fin<T> result) =>
         result.Match(Succ: value => value, Fail: failure =>
             throw new InvalidOperationException(failure.ToString()));
@@ -97,7 +101,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
 
             journal.Record("ConfigurationHandoffStarted");
             var editable = Path.Combine(accepted.Destination, "web.config");
-            var gateway = accepted.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity";
+            var gateway = IsGateway(accepted.Version);
             if (!gateway && !confirmConfiguration([editable]))
                 throw new OperationCanceledException("Owner did not confirm service configuration.");
             materializer.VerifyAfterConfiguration(
@@ -247,7 +251,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
                 new XAttribute("name", name), new XAttribute("value", value)));
         }
         Set("ASPNETCORE_ENVIRONMENT", "Staging");
-        if (plan.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity")
+        if (IsGateway(plan.Version))
         {
             Set("GATEWAY_ACCESS_MODE", "passthrough");
         }
@@ -271,7 +275,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         var after = ReadWebConfig(file);
         if (!XNode.DeepEquals(before, after))
             throw new InvalidDataException("Service web.config changed outside the approved publication template.");
-        if (plan.Version.Repository.Value == "atom-dev-serviu/api-gateway-segurity")
+        if (IsGateway(plan.Version))
         {
             var mode = after.Descendants("environmentVariable")
                 .Where(x => (string?)x.Attribute("name") == "GATEWAY_ACCESS_MODE")
