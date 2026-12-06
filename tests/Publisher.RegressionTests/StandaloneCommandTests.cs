@@ -69,11 +69,11 @@ public sealed class StandaloneCommandTests
         string[] args = ["install", "example/composition", "v0.1", "Staging",
             "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
             "--github-token-stdin", "--nuget-credentials-stdin", "GitHub"];
-        Assert.Equal(2, CommandLine.Run(args, output, error, new StringReader("\n")));
+        Assert.Equal(2, CommandLine.Run(args, output, error, input: new StringReader("\n")));
         Assert.Contains("fine-grained PAT is required", error.ToString());
         error.GetStringBuilder().Clear();
         Assert.Equal(2, CommandLine.Run(args, output, error,
-            new StringReader("synthetic-repo-secret\nuser\n")));
+            input: new StringReader("synthetic-repo-secret\nuser\n")));
         Assert.Contains("Missing or invalid explicit GitHub Packages", error.ToString());
         Assert.DoesNotContain("synthetic-repo-secret", error.ToString());
         Assert.DoesNotContain("synthetic-repo-secret", output.ToString());
