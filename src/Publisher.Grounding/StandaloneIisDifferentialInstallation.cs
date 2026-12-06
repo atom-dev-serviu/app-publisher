@@ -42,7 +42,7 @@ public sealed partial class StandaloneIisInstaller
         try
         {
             RequireDifferentialCandidate(candidate);
-            var originals = ObserveConservedFiles(retained);
+            var originals = ObserveConservedFiles(retained, plan.Environment);
             VerifyConserved(candidate, originals);
 
             journal.Record("PreparationStarted");
@@ -270,7 +270,7 @@ public sealed partial class StandaloneIisInstaller
     // historical byte identity of its original published artifact.
     private sealed record ConservedEntry(string RelativePath, string? Sha256);
     private static Dictionary<string, ImmutableArray<ConservedEntry>> ObserveConservedFiles(
-        IReadOnlyList<StandaloneInstallationPlan.Target> retained)
+        IReadOnlyList<StandaloneInstallationPlan.Target> retained, DeploymentEnvironment environment)
     {
         var evidence = new Dictionary<string, ImmutableArray<ConservedEntry>>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in retained)
@@ -292,21 +292,14 @@ public sealed partial class StandaloneIisInstaller
                         (relative.Equals("appsettings.json", StringComparison.OrdinalIgnoreCase) ||
                          relative.StartsWith("appsettings.", StringComparison.OrdinalIgnoreCase) &&
                          relative.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
-                    if (relative.Equals($"appsettings.{target.Application.Resource.Value}.json", StringComparison.OrdinalIgnoreCase))
-                        environmentFile = true;
-                    if (relative.Equals($"appsettings.{target.Owner.Tag.Value}.json", StringComparison.OrdinalIgnoreCase))
-                        environmentFile = true;
-                    if (relative.Equals($"appsettings.{target.SiteName}.json", StringComparison.OrdinalIgnoreCase))
+                    if (relative.Equals($"appsettings.{environment.Value}.json",
+                        StringComparison.OrdinalIgnoreCase))
                         environmentFile = true;
                     if (relative.Equals("publisher.manifest.json", StringComparison.OrdinalIgnoreCase))
                         publisherManifest = true;
                     using var stream = isConfig ? null : File.OpenRead(item.FullName);
                     entries.Add(new(relative, isConfig ? null :
                         Convert.ToHexString(SHA256.HashData(stream!))));
-                    if (isConfig && relative.Equals("appsettings." + "Staging" + ".json", StringComparison.OrdinalIgnoreCase))
-                        environmentFile = true;
-                    if (isConfig && relative.Equals("appsettings." + "Production" + ".json", StringComparison.OrdinalIgnoreCase))
-                        environmentFile = true;
                 }
             }
             Traverse(target.Destination.Value);
@@ -330,7 +323,7 @@ public sealed partial class StandaloneIisInstaller
                 throw new IOException("Conserved IIS source provenance, binding or runtime state changed.");
             VerifyHealth(target);
         }
-        var now = ObserveConservedFiles(candidate.Conserved.ToArray());
+        var now = ObserveConservedFiles(candidate.Conserved.ToArray(), candidate.Plan.Environment);
         foreach (var (site, original) in baseline)
         {
             if (!now.TryGetValue(site, out var currentFiles) ||
