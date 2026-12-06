@@ -33,6 +33,21 @@ try {
     }
     Add-Type -Path $dll
     $manager = [Microsoft.Web.Administration.ServerManager]::new()
+    $module = Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
+    $globalModules = $manager.GetApplicationHostConfiguration().GetSection('system.webServer/globalModules').GetCollection()
+    $registrations = @($globalModules | Where-Object {
+        [string]$_.Attributes['name'].Value -eq 'AspNetCoreModuleV2'
+    })
+    if ($registrations.Count -ne 1 -or -not (Test-Path -LiteralPath $module -PathType Leaf)) {
+        throw 'ASP.NET Core IIS Hosting Bundle is not registered.'
+    }
+    $registeredImage = [Environment]::ExpandEnvironmentVariables(
+        [string]$registrations[0].Attributes['image'].Value)
+    if ($registeredImage -notmatch '^[A-Za-z]:\\' -or $registeredImage.Contains('%') -or
+        [IO.Path]::GetFullPath($registeredImage) -ine [IO.Path]::GetFullPath($module) -or
+        -not (Test-Path -LiteralPath $registeredImage -PathType Leaf)) {
+        throw 'Registered AspNetCoreModuleV2 does not match the installed hosting module.'
+    }
     if ([bool]$manager.GetRedirectionConfiguration().GetSection('configurationRedirection').Attributes['enabled'].Value) {
         throw 'Shared IIS configuration is unsupported.'
     }
