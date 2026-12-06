@@ -23,21 +23,21 @@ El comando exige la raíz explícita; el ejemplo abreviado `init OWNER/REPO TAG`
 - Preparación de `dotnet restore/publish` en un workspace temporal propietario.
 - Comprobación IIS previa a efectos; nombre del site/pool derivado del repositorio; rechazo de colisiones de ruta/puerto.
 - `--apply` crea un sitio y pool aislados con un solo binding `127.0.0.1:PUERTO`, copia desde artefactos observados y pide intervención explícita para configuración.
-- Para el gateway se deja una plantilla en `web.config`: `GATEWAY_MASTER_SECRET` Base64 de 32 bytes o más y `GATEWAY_UPSTREAM_URL` HTTP a una aplicación local diferente del gateway. Los valores efectivos son propiedad del operador, no se ingresan por CLI ni se imprimen.
-- Se verifica que el operador **solo** haya modificado esos valores autorizados de `web.config`; luego se inicia IIS, se consulta `/healthz`, se habilita autostart y se registra `Succeeded`.
+- Para el gateway se configura automáticamente `GATEWAY_ACCESS_MODE=passthrough` en `web.config` y **no** se requiere secreto ni upstream. Este modo exige una versión del gateway que lo soporte (PR independiente). El modo protegido de Railway permanece separado.
+- En el gateway se verifica la plantilla de `web.config` sin cambios del operador; luego se inicia IIS, se consulta `/healthz`, se habilita autostart y se registra `Succeeded`. Para otros servicios, el handoff de configuración puede ser obligatorio.
 - El intento se escribe en `ROOT\.publisher\attempts`, bajo el mismo lock y envelope schema-1 que las Compositions. La identidad del servicio queda en un manifest independiente `publisher.service-manifest.json`, sin suponer adopción automática futura como participante de otra Composition.
 
 ## Límites operativos
 
 - No habilita DNS, certificados, HTTPS, SNI, bindings múltiples, rutas dinámicas ni actualizaciones.
-- No configura `GATEWAY_HOST_ROUTES`: inicialmente el gateway puede proteger un único upstream HTTP; los dominios públicos vendrán en un incremento posterior.
+- No configura `GATEWAY_HOST_ROUTES`: el gateway inicia en modo `passthrough` con `/healthz`, pero sin rutas todavía no puede redirigir solicitudes a Products y responde 404 a destinos desconocidos. El routing se agregará en el siguiente incremento.
 - No gestiona migraciones, SQL, usuarios, secretos, cookies ni certificados de otros servicios.
 - No modifica sitios/pools existentes; un sitio con el nombre destino bloquea `init`.
 - Requiere IIS y herramientas .NET 10 en Windows x64 y consola elevada.
 - El checkout y la compilación de una fuente remota implican ejecutar tareas MSBuild del propietario: solamente usar tags de repositorios **autorizados y revisados**.
 - Un fallo tras abrir el journal queda como `InterventionRequired`; **no reintentar `--apply`** ni borrar objetos IIS automáticamente. Se requiere reconciliación manual.
 - El origen del gateway necesita un **tag Git real**; la versión indicada en esta página era un objetivo solicitado, no evidencia de publicación existente.
-- Los secretos en `web.config` están bajo el control de acceso al sitio IIS: el operador debe proteger permisos, backups y acceso administrativo. No compartir ese archivo.
+- El gateway IIS no incluye secreto diario. El modo `passthrough` tampoco reemplaza autenticación/autorización de los Products; no exponerlos públicamente sin la revisión de seguridad correspondiente.
 
 ## Aplicación tras la inspección
 
@@ -45,6 +45,6 @@ El comando exige la raíz explícita; el ejemplo abreviado `init OWNER/REPO TAG`
 .\app-publisher.exe init atom-dev-serviu/api-gateway-segurity v1.0.0.0-preview.1 --root 'C:\inetpub\Serviu' --first-port 45100 --github-gcm --apply
 ```
 
-El CLI entrega la ruta de `web.config` y solicita `CONFIGURED`. Ese valor **no** es un secreto; es una confirmación humana de que se completó el archivo fuera del publicador.
+Para el gateway se configura el modo `passthrough` durante la publicación, sin intervención manual sobre secretos ni upstream. La revisión de rutas y DNS es posterior.
 
 **No ejecutar en un entorno real solo porque el PR compile.** Requiere una prueba Windows/IIS desechable que demuestre intervención selectiva, control de errores y ausencia de efectos sobre Landing/Account Management.
