@@ -144,7 +144,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         }
         finally
         {
-            if (workspace.Exists) OwnedWorkspace.Delete(workspace);
+            if (Directory.Exists(workspace.FullName)) OwnedWorkspace.Delete(workspace);
         }
     }
 
@@ -234,8 +234,14 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         if (env is null) { env = new XElement("environmentVariables"); host.Add(env); }
         void Set(string name, string value)
         {
-            if (env.Elements("environmentVariable").Any(e => (string?)e.Attribute("name") == name))
-                throw new IOException("Published gateway configuration contains a conflicting environment key.");
+            var existing = env.Elements("environmentVariable")
+                .SingleOrDefault(e => (string?)e.Attribute("name") == name);
+            if (existing is not null)
+            {
+                if ((string?)existing.Attribute("value") != value)
+                    throw new IOException("Published configuration conflicts with the approved environment.");
+                return;
+            }
             env.Add(new XElement("environmentVariable",
                 new XAttribute("name", name), new XAttribute("value", value)));
         }
