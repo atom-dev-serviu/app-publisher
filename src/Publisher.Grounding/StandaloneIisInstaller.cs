@@ -9,11 +9,16 @@ namespace Publisher.Grounding;
 
 // New installation only. Preflight happens twice, including immediately before
 // provisioning. Every uncertain effect is journaled and never auto-rolled back.
-public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
+public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
     Action<string>? syntheticIisDiagnostic = null)
 {
+    private readonly bool differentialUseGcm = useGitCredentialManager;
+    private readonly Func<IReadOnlyList<string>, bool> differentialConfigurationHandoff = confirmOwnerConfiguration;
+    private readonly Func<PreparationWorkspaceRegistry>? differentialRegistryFactory = createRegistry;
+    private readonly Action<string>? differentialIisDiagnostic = syntheticIisDiagnostic;
+
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
     private Guid InstallCore(StandaloneInstallationPlan plan)
