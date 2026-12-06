@@ -103,7 +103,7 @@ public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstal
                 from destination in WindowsInstallDirectory.Transform(new(input.Root.Value + "\\" + name))
                 from pool in IisApplicationPoolReference.Transform(new(name))
                 from address in ApplicationBaseAddress.Transform(new(input.HttpsCertificate.IsSome
-                    ? $"https://localhost{selectedPort}/" : $"http://127.0.0.1:{selectedPort}/"))
+                    ? $"https://localhost:{selectedPort}/" : $"http://127.0.0.1:{selectedPort}/"))
                 select new Target(app, owner, name, destination, pool, address);
             target.Match(Succ: t => { targets.Add(t); return true; },
                 Fail: e => { errors.Add(app.Resource.Value + ": " + e); return false; });
