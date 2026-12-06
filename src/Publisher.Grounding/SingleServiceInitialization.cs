@@ -102,10 +102,14 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             var gateway = IsGateway(accepted.Version);
             if (!gateway && !confirmConfiguration([editable]))
                 throw new OperationCanceledException("Owner did not confirm service configuration.");
+            journal.Record("ConfigurationArtifactVerificationStarted");
             materializer.VerifyAfterConfiguration(
                 Require(DeploymentEnvironment.Transform(new("Staging"))),
                 allowWebConfigHandoff: !gateway);
+            journal.Record("ConfigurationArtifactVerified");
+            journal.Record("ConfigurationWebConfigVerificationStarted");
             VerifyConfiguredWebConfig(initialWebConfig, editable, accepted);
+            journal.Record("ConfigurationWebConfigVerified");
             journal.Record("ConfigurationConfirmed");
 
             journal.Record("StartRequested");
@@ -253,7 +257,10 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         xml.Save(path);
         var settings = Path.Combine(directory, "appsettings.Staging.json");
         if (!File.Exists(settings)) File.WriteAllText(settings, "{}");
-        return xml.ToString(SaveOptions.DisableFormatting);
+        // Keep the exact persisted representation as the comparison baseline.
+        // XDocument.ToString does not guarantee the same declaration/format
+        // as XDocument.Save, even though the resulting XML is valid.
+        return File.ReadAllText(path);
     }
 
     private static XDocument ReadWebConfig(string file)
@@ -266,6 +273,12 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     private static void VerifyConfiguredWebConfig(string initial,
         string file, SingleServiceInitPlan plan)
     {
+        // The gateway has no owner handoff: the installed web.config must
+        // match the exact persisted publication template. This also avoids
+        // false mismatches caused by an intermediate XML ToString round-trip.
+        if (IsGateway(plan.Version) &&
+            !string.Equals(initial, File.ReadAllText(file), StringComparison.Ordinal))
+            throw new InvalidDataException("Gateway web.config differs from the approved publication template.");
         var before = XDocument.Parse(initial);
         var after = ReadWebConfig(file);
         if (!XNode.DeepEquals(before, after))
