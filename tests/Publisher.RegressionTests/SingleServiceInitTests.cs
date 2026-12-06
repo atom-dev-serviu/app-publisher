@@ -56,6 +56,31 @@ public sealed class SingleServiceInitTests
         Assert.Contains("--root", errors.ToString());
     }
 
+    [Theory]
+    [InlineData("Git tag discovery", true, "Git tag discovery")]
+    [InlineData("tag resolution", true, "tag resolution")]
+    [InlineData("IIS target/port inspection", true, "IIS target/port inspection")]
+    public void Preview_reports_failure_phase_without_exposing_exception_contents(
+        string phase, bool useGcm, string expectedPhase)
+    {
+        var failure = new InvalidOperationException("PRIVATE_CREDENTIAL_DO_NOT_PRINT");
+        var message = ServiceInitCommandLine.DescribePreviewFailure(phase, failure, useGcm);
+        Assert.Contains(expectedPhase, message, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE_CREDENTIAL_DO_NOT_PRINT", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Git ls-remote failed (exit 128). No usable cached GitHub credential in Git Credential Manager (interactive login is disabled).", "no cached credential")]
+    [InlineData("Git ls-remote failed (exit 128). Git Credential Manager is not installed or available on PATH.", "Git Credential Manager is unavailable")]
+    [InlineData("Git ls-remote failed (exit 128). GitHub requires authentication. Use --github-gcm or --github-token-stdin.", "authentication unavailable")]
+    public void Git_source_failures_have_sanitized_actionable_messages(string cause, string expected)
+    {
+        var message = ServiceInitCommandLine.DescribePreviewFailure(
+            "Git tag discovery", new InvalidOperationException(cause), true);
+        Assert.Contains(expected, message, StringComparison.Ordinal);
+        Assert.DoesNotContain("exit 128", message, StringComparison.Ordinal);
+    }
+
     private static ResolvedPublicationTag Version(string repository)
     {
         var tag = Require(PublicationTag.Transform(new("v1.0.0.0-preview.1")));
