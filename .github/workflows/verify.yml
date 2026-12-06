@@ -20,7 +20,7 @@ jobs:
       - name: Validate standalone IIS PowerShell syntax
         shell: powershell
         run: |
-          foreach ($name in @('ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1', 'FinalizeStandaloneIis.ps1')) {
+          foreach ($name in @('SelectStandaloneServicePort.ps1', 'ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1', 'FinalizeStandaloneIis.ps1')) {
             $path = Join-Path 'src/Publisher.Grounding' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Standalone resource missing: $name" }
             $tokens = $null
@@ -65,7 +65,7 @@ jobs:
         run: |
           $app = 'artifacts/publisher/app-publisher.dll'
           $helpText = (& dotnet $app --help | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
+          if ($LASTEXITCODE -ne 0 -or ($helpText -notmatch 'install OWNER/REPO TAG ENV' -or $helpText -notmatch 'init OWNER/REPO TAG')) {
             throw 'Standalone CLI command is missing from the packaged help.'
           }
       - name: Publish self-contained Windows single-file executable
