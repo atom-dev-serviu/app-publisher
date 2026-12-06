@@ -47,9 +47,69 @@ public sealed class LaboratoryTests
             Assert.Equal(t.Destination, t.Binding.Destination);
             Assert.Equal(t.Pool, t.Binding.Pool);
             Assert.Equal(t.Binding.Application.SiteName, t.Pool.Value);
+            Assert.Equal(t.Application.Resource.Value == "service-a" ? "a" : "b", t.Binding.Application.SiteName);
         });
         Assert.Equal(plan, Plan);
         Assert.Equal(plan.GetHashCode(), Plan.GetHashCode());
+    }
+
+    [Fact]
+    public void Laboratory_names_are_derived_from_verified_participant_repositories_not_profiles()
+    {
+        var plan = Plan;
+        Assert.Equal(new[] { "b", "a" }, plan.Targets.Select(t => t.Binding.Application.SiteName));
+        Assert.Equal(new[] { "b", "a" }, plan.Targets.Select(t => t.Pool.Value));
+        Assert.All(plan.Targets, t => Assert.DoesNotContain("demo", t.Binding.Application.SiteName));
+    }
+
+    [Fact]
+    public void Laboratory_rejects_multiple_applications_owned_by_one_repository()
+    {
+        var topology = new AppHostObservation([
+            new("service-a", "services/a/A.Hosting.csproj", "/readyz", [], []),
+            new("service-b", "services/a/B.Hosting.csproj", "/healthz", [], [])
+        ]);
+        var source = new VerifiedCompositionObservation(Sha, Sha, topology,
+            [new("services/a", "example/a", Sha, Sha, true)],
+            [new("services/a", "v0.1", Sha, Sha)]);
+        var composition = Success(VersionedComposition.Transform(new(
+            Success(ResolvedPublicationTag.Transform(new(Profile.Repository, Tag, [new("v0.1", Sha, null)]))), source)));
+        var result = LaboratoryProfilePlan.Transform(new(Profile, composition, Root,
+            Success(LaboratoryPort.Transform(new(5100)))));
+        Assert.True(result.IsFail);
+        Assert.Contains("duplicate IIS name", result.Match(Succ: _ => "", Fail: e => e.ToString()));
+    }
+
+    [Fact]
+    public void Laboratory_rejects_same_short_repository_name_from_different_owners()
+    {
+        var source = new VerifiedCompositionObservation(Sha, Sha, Observation,
+            [new("services/a", "example/shared", Sha, Sha, true),
+             new("products/b", "another/shared", Sha, Sha, true)],
+            [new("services/a", "v0.1", Sha, Sha),
+             new("products/b", "v0.1", Sha, Sha)]);
+        var composition = Success(VersionedComposition.Transform(new(
+            Success(ResolvedPublicationTag.Transform(new(Profile.Repository, Tag, [new("v0.1", Sha, null)]))), source)));
+        var result = LaboratoryProfilePlan.Transform(new(Profile, composition, Root,
+            Success(LaboratoryPort.Transform(new(5100)))));
+        Assert.True(result.IsFail);
+        Assert.Contains("duplicate IIS name", result.Match(Succ: _ => "", Fail: e => e.ToString()));
+    }
+
+    [Fact]
+    public void Laboratory_rejects_repository_names_that_cannot_be_IIS_names()
+    {
+        var source = new VerifiedCompositionObservation(Sha, Sha, Observation,
+            [new("services/a", "example/service_one", Sha, Sha, true),
+             new("products/b", "example/product.two", Sha, Sha, true)],
+            [new("services/a", "v0.1", Sha, Sha),
+             new("products/b", "v0.1", Sha, Sha)]);
+        var composition = Success(VersionedComposition.Transform(new(
+            Success(ResolvedPublicationTag.Transform(new(Profile.Repository, Tag, [new("v0.1", Sha, null)]))), source)));
+        var result = LaboratoryProfilePlan.Transform(new(Profile, composition, Root,
+            Success(LaboratoryPort.Transform(new(5100)))));
+        Assert.True(result.IsFail);
+        Assert.Contains("repository name cannot be used", result.Match(Succ: _ => "", Fail: e => e.ToString()));
     }
 
     [Fact]

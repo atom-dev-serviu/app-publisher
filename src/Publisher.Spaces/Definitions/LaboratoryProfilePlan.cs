@@ -45,13 +45,32 @@ public sealed record LaboratoryProfilePlan : DiscreteSpace<LaboratoryProfilePlan
 
         var targets = new List<PlannedApplication>();
         var errors = new List<string>();
+        // The GitHub owner/name identity is verified by VersionedComposition.
+        // Use the repository's short name for the IIS site/pool, not the
+        // laboratory profile or the AppHost resource. Reject ambiguous short
+        // names rather than treating unrelated deployments as reusable.
+        var names = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int port = input.FirstPort.Value;
         foreach (var application in input.Composition.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
         {
-            string name = $"AppPublisher-Lab-{input.Profile.Name.Value}-{application.Resource.Value}";
-            if (name.Length > 64)
+            var owners = input.Composition.Participants.Where(participant =>
+                application.Project.Value.StartsWith(participant.Source.Path.Value + "/", StringComparison.Ordinal)).ToArray();
+            if (owners.Length != 1)
             {
-                errors.Add(application.Resource.Value + ": generated IIS name exceeds the laboratory limit of 64 characters.");
+                errors.Add(application.Resource.Value + ": application must have exactly one verified repository owner.");
+                continue;
+            }
+            var repository = owners[0].Source.Repository.Value;
+            var name = repository[(repository.IndexOf('/') + 1)..];
+            if (name.Length > 64 || !name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'))
+            {
+                errors.Add(application.Resource.Value + ": repository name cannot be used as an IIS site or pool name (allowed: lowercase letters, digits and hyphens; maximum 64 characters).");
+                continue;
+            }
+            if (!names.Add(name))
+            {
+                errors.Add(application.Resource.Value + ": duplicate IIS name '" + name +
+                    "' derived from repository " + repository + ". Distinct applications or owners must not share one site/pool.");
                 continue;
             }
             var path = input.Root.Value + "\\app-" + application.Resource.Value;

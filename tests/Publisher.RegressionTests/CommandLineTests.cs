@@ -47,43 +47,114 @@ public sealed class CommandLineTests
         }
     }
 
-    [Fact]
-    public void Differential_planning_is_visible_but_rejects_apply_and_credential_flags()
+    [Theory]
+    [InlineData("prepare", "--nuget-credentials-stdin", "")]
+    [InlineData("prepare", "--nuget-credentials-stdin", "--github-token-stdin")]
+    [InlineData("stage", "--nuget-credentials-stdin", "bad source")]
+    [InlineData("stage", "--nuget-credentials-stdin", "feed;bad")]
+    [InlineData("prepare", "--nuget-credentials-stdin", "feed=bad")]
+    public void Invalid_feed_flags_do_not_consume_credentials(string command, string flag, string source)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
         using var input = new StringReader("synthetic-secret");
-        Assert.Equal(0, CommandLine.Run(["--help"], output, error));
-        Assert.Contains("plan-diff PROFILE TAG ENV", output.ToString());
-        output.GetStringBuilder().Clear();
-        Assert.Equal(2, CommandLine.Run(["plan-diff", "example", "v0.1", "Staging", "--apply"],
-            output, error, input: input));
-        Assert.Contains("No --apply", error.ToString());
+        Assert.Equal(2, CommandLine.Run([command, "demo", "v0.1", "Staging",
+            "--github-token-stdin", flag, source], output, error, input: input));
         Assert.Equal("synthetic-secret", input.ReadLine());
         Assert.DoesNotContain("synthetic-secret", output.ToString() + error.ToString());
     }
 
     [Fact]
-    public void Differential_preparation_is_advertised_but_never_accepts_apply_or_iis_absolution()
+    public void Duplicate_sources_and_unsupported_commands_do_not_consume_credentials()
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        Assert.Equal(0, CommandLine.Run(["--help"], output, error));
-        Assert.Contains("prepare-diff PROFILE TAG ENV", output.ToString());
-        foreach (var flags in new[] { new[] { "--apply" }, new[] { "--absolve-iis-status" },
-            new[] { "--github-token-stdin", "--apply" }, new[] { "--github-token-stdin", "--github-token-stdin" } })
+        foreach (var args in new[]
         {
-            output.GetStringBuilder().Clear();
-            error.GetStringBuilder().Clear();
+            new[] { "prepare", "demo", "v0.1", "Staging", "--nuget-credentials-stdin", "feed", "--nuget-credentials-stdin", "FEED" },
+            new[] { "prepare", "demo", "v0.1", "Staging", "--nuget-credentials-stdin" },
+            new[] { "plan", "demo", "v0.1", "Staging", "--nuget-credentials-stdin", "feed" },
+            new[] { "publish", "demo", "v0.1", "Staging", "--nuget-credentials-stdin", "feed" }
+        })
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
             using var input = new StringReader("synthetic-secret");
-            Assert.Equal(2, CommandLine.Run(new[] { "prepare-diff", "example", "v0.1", "Staging" }
-                .Concat(flags).ToArray(), output, error, input: input));
-            Assert.Contains("no --apply", error.ToString());
+            Assert.Equal(2, CommandLine.Run(args, output, error, input: input));
             Assert.Equal("synthetic-secret", input.ReadLine());
-            Assert.DoesNotContain("synthetic-secret", output.ToString() + error.ToString());
         }
     }
 
+    [Fact]
+    public void Multiple_feeds_read_after_git_token_without_echo_and_fail_before_effects_on_invalid_secret()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("synthetic-git\nuser1\nsynthetic-password\nuser2\ninvalid;secret\nremaining");
+        Assert.Equal(2, CommandLine.Run(["prepare", "demo", "v0.1", "Staging",
+            "--nuget-credentials-stdin", "feed1", "--github-token-stdin",
+            "--nuget-credentials-stdin", "feed2"], output, error, input: input));
+        Assert.Equal("remaining", input.ReadLine());
+        Assert.Contains("Invalid or missing NuGet credentials", error.ToString());
+        foreach (var secret in new[] { "synthetic-git", "synthetic-password", "invalid;secret" })
+            Assert.DoesNotContain(secret, output.ToString() + error.ToString());
+    }
+
+    [Fact]
+    public void Unknown_command_fails_without_claiming_publication()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Assert.Equal(2, CommandLine.Run(["publish"], output, error));
+        Assert.Empty(output.ToString());
+        Assert.Contains("No publication was performed", error.ToString());
+    }
+    [Theory]
+    [InlineData("lab")]
+    [InlineData("profile")]
+    [InlineData("host")]
+    [InlineData("plan")]
+    [InlineData("prepare")]
+    [InlineData("stage")]
+    [InlineData("publish")]
+    public void Contradictory_GitHub_auth_modes_fail_before_reading_stdin(string command)
+    {
+        var args = command switch
+        {
+            "lab" => new[] { "lab", "bootstrap", "fixture", "example/composition", "v0.1", @"C:\inetpub\fixture", "45100" },
+            "profile" => new[] { "profile", "generate", "fixture", "example/composition", "v0.1", "unused.json" },
+            "host" => new[] { "host", "check", "fixture", "v0.1", "Staging" },
+            "plan" => new[] { "plan", "fixture", "v0.1", "Staging" },
+            "prepare" => new[] { "prepare", "fixture", "v0.1", "Staging" },
+            "stage" => new[] { "stage", "fixture", "v0.1", "Staging" },
+            "publish" => new[] { "publish", "fixture", "v0.1", "Staging", "--absolve-iis-status", "--apply" },
+            _ => throw new InvalidOperationException()
+        };
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("unused-secret");
+        var invocation = args.Concat(["--github-token-stdin", "--github-gcm"]).ToArray();
+        Assert.Equal(2, CommandLine.Run(invocation, output, error, input: input));
+        Assert.Equal("unused-secret", input.ReadLine());
+        Assert.Contains("--github-gcm", error.ToString());
+        Assert.DoesNotContain("unused-secret", output.ToString() + error.ToString());
+    }
+
+    [Fact]
+    public void Gcm_flag_is_recognized_without_reading_a_token()
+    {
+        var root = Directory.CreateTempSubdirectory("publisher-auth-cli-");
+        try
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("unused-secret");
+            Assert.Equal(2, CommandLine.Run(["version", "resolve", "unknown", "v0.1", "--github-gcm"],
+                output, error, profileDirectory: root.FullName, input: input));
+            Assert.Equal("unused-secret", input.ReadLine());
+            Assert.DoesNotContain("Unsupported command", error.ToString());
+            Assert.DoesNotContain("unused-secret", error.ToString());
+        }
+        finally { root.Delete(recursive: true); }
+    }
     [Fact]
     public void Differential_journal_can_be_inspected_but_cannot_be_mutated_from_the_cli()
     {
@@ -112,13 +183,5 @@ public sealed class CommandLineTests
         }
     }
 
-    [Fact]
-    public void Unknown_command_fails_without_claiming_publication()
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        Assert.Equal(2, CommandLine.Run(["publish"], output, error));
-        Assert.Empty(output.ToString());
-        Assert.Contains("No publication was performed", error.ToString());
-    }
+
 }

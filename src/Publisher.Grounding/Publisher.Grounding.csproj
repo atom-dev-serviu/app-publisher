@@ -9,9 +9,13 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="ProvisionLaboratoryIis.ps1" LogicalName="Publisher.Grounding.ProvisionLaboratoryIis.ps1" />
+    <EmbeddedResource Include="ObserveStandaloneIis.ps1" LogicalName="Publisher.Grounding.ObserveStandaloneIis.ps1" />
+    <EmbeddedResource Include="ProvisionStandaloneIis.ps1" LogicalName="Publisher.Grounding.ProvisionStandaloneIis.ps1" />
+    <EmbeddedResource Include="FinalizeStandaloneIis.ps1" LogicalName="Publisher.Grounding.FinalizeStandaloneIis.ps1" />
     <EmbeddedResource Include="VerifyIsolatedIisTarget.ps1" LogicalName="Publisher.Grounding.VerifyIsolatedIisTarget.ps1" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Publisher.RegressionTests" />
+    <InternalsVisibleTo Include="Publisher.StandaloneTests" />
   </ItemGroup>
 </Project>

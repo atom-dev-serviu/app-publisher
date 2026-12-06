@@ -12,7 +12,7 @@ dotnet publish src/Publisher.Hosting -c Release --no-build -o artifacts/publishe
 dotnet artifacts/publisher/app-publisher.dll --help
 ```
 
-The successful Windows verification job uploads a framework-dependent laboratory package, `app-publisher-windows-lab`, including the executable, its dependencies and a source/run/file-hash inventory. Download from the corresponding Actions run and extract the whole archive. This is an unsigned test artifact, not a release or deployment certificate. It is uploaded only after the Windows/IIS tests pass and retained for seven days.
+The successful Windows verification job uploads a self-contained Windows x64 single-file laboratory package, `app-publisher-windows-lab`, including app-publisher.exe and a source/run/file-hash inventory. The bundled .NET runtime uses JIT; the SDK remains required for target builds. Download from the corresponding Actions run and extract the whole archive. This is an unsigned test artifact, not a release or deployment certificate. It is uploaded only after the Windows/IIS tests pass and retained for seven days.
 
 Requires .NET 10 SDK and Git for source operations. All Publisher build dependencies resolve from NuGet.org; no organizational feed or credentials are required. Target builds may require separately provisioned NuGet access. The CI uses synthetic repositories and applications, never private sources or target credentials.
 
@@ -24,40 +24,28 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 |---|---|
 | `scope` | Reports the first-cut boundary. |
 | `profile create NAME OWNER/REPO ENV [ENV]` | Registers a repository profile with at least one explicitly selected environment. |
-| `profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply]` | Generates complete environment-specific bindings from verified source, defaults and explicit overrides; preview unless applied. No IIS changes. |
+| `profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply]` | Generates complete environment-specific bindings from verified source, defaults and explicit overrides; preview unless applied. No IIS changes. |
 | `profile get NAME` / `profile list` | Reads registered profiles. |
 | `profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL` | Records an authorized IIS application, URL, physical destination and pool in the selected environment. |
 | `profile bindings NAME ENV` | Reads configured associations. |
 | `version resolve PROFILE TAG` | Resolves the selected latest eligible Composition tag. |
 | `composition inspect DIRECTORY` | Inspects supported AppHost declarations from a local directory; no revision verification. |
 | `composition inspect-tag PROFILE TAG` | Verifies the tagged source, participant tags, recursive gitlinks and topology. |
-| `host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
-| `configuration generate PROFILE TAG ENV [--github-token-stdin]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
+| `host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status]` | Read-only candidate planning plus host module/runtime, pool and directory-access observation. |
+| `configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
 | `publication list` | Lists local recorded attempts, including unresolved operations; no mutation or liveness claim. |
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
-| `publication diff list` / `publication diff status ATTEMPT_ID` | Read-only inspection of the separate differential journal, including unresolved-intent warnings. No mutation or recovery command. |
-| `plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
-| `plan-diff PROFILE TAG ENV [--github-token-stdin]` | Read-only differential candidate from verified tagged Composition, protected journal, actual IIS bindings, installed file hashes, owner configuration presence and live HTTP health. Prints Conserve / Install / Block / review-gated Update; never prepares or deploys. An unsafe candidate exits nonzero. |
-| `prepare-diff PROFILE TAG ENV [--github-token-stdin]` | Builds only the Install / review-admissible Update applications in an owned diagnostic workspace; re-verifies source, bindings, journal, IIS, managed-file integrity, health and produced artifacts. Never installs, restarts or changes IIS/SQL. Block and no-op candidates never build. |
-| `prepare PROFILE TAG ENV` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
-| `stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status]` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
-| `publish PROFILE TAG ENV --apply [--github-token-stdin]` | Coordinated initial local loopback IIS installation, after interactive owner configuration confirmation. |
-| `publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin]` | First file publication to authorized empty directories with null-only appsettings; no IIS operations or health certification. |
-| `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
+| `publication diff list` / `publication diff status ATTEMPT_ID` | Read-only inspection of the legacy differential journal; separate from Standalone. |
+| `plan-diff PROFILE TAG ENV [--github-token-stdin]` | Legacy profile-driven differential plan; read only; not a Standalone installation preview. |
+| `prepare-diff PROFILE TAG ENV [--github-token-stdin]` | Legacy profile-driven selective build/stage; does not install into IIS. |
+| `plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
+| `prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
+| `stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] [--nuget-credentials-stdin SOURCE]...` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
+| `publish PROFILE TAG ENV --apply [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | Coordinated initial local loopback IIS installation, after interactive owner configuration confirmation. |
+| `publish PROFILE TAG ENV --absolve-iis-status --apply [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | First file publication to authorized empty directories with null-only appsettings; no IIS operations or health certification. |
+| `lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]` | Fetches and verifies the tagged Composition in a fresh private workspace; previews a new local Staging profile and its empty IIS sites/pools. Explicit `--apply` creates them and registers bindings; no app deployment. |
 
-ENV is explicitly `Staging` or `Production`. `plan`, `plan-diff`, `prepare-diff` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
-
-## Corte 02 — Incremento 08D: admisión y protocolo de ejecución diferencial
-
-Se agregó un **journal diferencial separado** (`diff-attempt-*.json`) para la ejecución **solo de instalaciones nuevas**, con manifiesto de cobertura completa que distingue `Conserve` de `Install`, admisión exclusiva compartiendo el lock de apertura del journal inicial, transiciones CAS y recuperación acotada. El journal de Corte 01 **no cambia de formato**.
-
-`ExecuteDifferentialInstallation` (Work) realiza el protocolo selectivo con capacidades de ejecución abstractas y pruebas sintéticas de orden, fallos y prohibición de tocar los recursos conservados. **Todavía no existe un adapter operativo ni comando `publish-diff --apply` para desplegar en IIS**, y un éxito simulado de Work no es una instalación real. Hasta incorporar la lectura de instalaciones diferenciales exitosas al planificador, todo intento diferencial sin recuperación verificada bloquea nuevas planificaciones y publicaciones iniciales en ese journal. Consultar [08D — seguridad y límites](docs/development/increments/08d-differential-execution-journal.md).
-
-## Corte 02 — Incremento 08C: preparación diferencial selectiva
-
-`prepare-diff PROFILE TAG ENV [--github-token-stdin]` **no** publica aplicaciones en IIS. Reconoce el plan diferencial mediante fuente/versionado, bindings autorizados, journal y observación actual, rechaza cualquier `Block` o ausencia de cambios, adquiere un checkout nuevamente verificado y prepara solo los recursos `Install` / `Update` admisibles. Relee fuente, bindings, journal, IIS, archivos y salud tras el build, verifica los artefactos generados y su capacidad estimada, y conserva únicamente los artefactos de un staging aceptado para examen.
-
-Este comando todavía **no** está conectado al comando `publish`; su salida no autoriza ejecución. No reescribe archivos instalados, configuraciones, journal o SQL ni detiene/inicia aplicaciones. El código de construcción puede realizar restore/build de dependencias transitivas del Hosting seleccionado; **no ejecuta** Restore/Build/Publish por cada Hosting clasificado `Conserve`. Ver [08C — contrato y evidencia](docs/development/increments/08c-selective-differential-preparation.md).
+ENV is explicitly `Staging` or `Production`. `plan` and `stage` need local Windows/IIS; other commands are cross-platform. GitHub source commands accept an optional `--github-token-stdin` for a short-lived fine-grained read token supplied by the operator. Never put a token in CLI arguments, a profile or source control. The token is not minted or automatically revoked by Publisher. With this flag, an interactive terminal reads the token without echo; redirected input is read from stdin. Do not put a literal token in shell history. Profile storage defaults to the current user's LocalApplicationData/AppPublisher/profiles. Profile/binding creation is non-overwriting at this checkpoint.
 
 ### Profiles and authorized destinations
 
@@ -89,9 +77,15 @@ See [host diagnostics](docs/development/increments/04b-host-and-sql-prerequisite
 
 No manual source checkout or configured GitHub login is required. See [local laboratory bootstrap](docs/development/increments/01c-local-laboratory-bootstrap.md) for preview/apply usage and prerequisites. This is optional and restricted to new local Staging resources, not provisioning in SERVIU.
 
+### Laboratory IIS site and pool names
+
+For newly bootstrapped laboratories, IIS site and application pool names use the short name of the **verified application-owning GitHub repository** (for example `account-service`, `folder-service`, `identity-service` and `landing-product`), without the laboratory profile or AppHost resource prefix. The full owner/repository identity and pinned commit remain in the verified Composition; the IIS name is only a local label. A repository can own several Hosting applications, and two GitHub owners can use the same short repository name: Publisher **rejects those collisions** rather than silently aliasing, overwriting or reusing IIS sites. Repository names containing characters outside lowercase letters, digits and hyphens, or exceeding 64 characters, are rejected for this bootstrap mode. The empty-root requirement, fixed loopback addresses, dedicated pools and other IIS provisioning safety checks remain in effect.
+
+**Existing laboratories are not renamed, reused or migrated by this change.** Their persisted profile bindings still point to the previously created IIS sites/pools. Do not rename those IIS resources manually while they are bound: preflight and publish require exact agreement between IIS and the profile. To adopt new names, use a separately authorized fresh laboratory profile/root/ports or design an explicit audited rename/migration operation, with a backup and rollback plan.
+
 ### Source convention (provisional)
 
-The Composition tag must be the latest eligible stable numeric tag (`vMAJOR.MINOR[.PATCH]`); an ambiguous or older selection fails. A participant may intentionally be on an earlier tag than its own latest. The explicit application-owning participant tag map is read from a versioned `publication-tags.json` at the Composition root:
+The Composition tag must be the latest eligible tag: `vMAJOR.MINOR.REVISION.PATCH` with optional `-CONTEXT.NUMBER`. Numeric segments and context numbers are nonnegative Int32 values without leading zeros. Legacy two/three-part stable tags remain accepted, with missing components zero for precedence; equivalent distinct latest spellings are ambiguous. At equal numeric core, stable supersedes contextual versions, numbers order within the same context, and preview < beta < rc is the provisional recognized sequence. Other distinct contexts at equal core are incomparable and an ambiguous latest selection fails. The newest numeric core wins regardless of context. No environment-specific release policy is introduced. A participant may intentionally be on an earlier tag than its own latest. The explicit application-owning participant tag map is read from a versioned `publication-tags.json` at the Composition root:
 
 ```json
 {
@@ -105,6 +99,12 @@ The Composition tag must be the latest eligible stable numeric tag (`vMAJOR.MINO
 This map is not an application inventory. AppHost project references and direct `AddProject<T>` declarations identify the applications and their health routes/dependencies; Git gitlinks identify the pinned commits. Publisher requires each participant tag to resolve to its gitlink and verifies recursive pins. Dynamic or ambiguous AppHost declarations fail closed. The supported first-cut source boundary is explicit HTTPS GitHub repositories in the same owner. A target owner must adopt the manifest and tag convention before publication of the real Composition can be verified.
 
 Preparation executes trusted target build code; Git configuration isolation is not a sandbox for MSBuild or application code. A successful preparation or staging retains the workspace for examination; failures during preparation can also retain it for diagnosis. Do not point a cleanup tool at arbitrary directories.
+
+## Corte 02 — differential publication (reconciliation)
+
+The primary operational entrypoint is now Standalone `install OWNER/REPO TAG ENV --root ROOT --first-port PORT`. This branch retains the earlier **profile-driven** differential planner/preparation as `plan-diff` and `prepare-diff`, plus an experimental Work-level selective execution protocol; they are **not a standalone `install --apply` mechanism**. Existing Standalone resources are not reusable on name alone: port assignments and Composition-specific installed provenance must be reconciled against live IIS and the owner's original successful journal.
+
+The legacy differential journal is separate from Standalone `ROOT\\.publisher\\attempts`. Inspect it using `publication diff list` or `publication diff status ID`. There is no automatic migration between journals and no authorization to overwrite existing hosts. See [08D](docs/development/increments/08d-differential-execution-journal.md), the [Standalone runbook](docs/development/standalone-installation-runbook.md) and the draft PR #2.
 
 ## Scope and evidence
 
@@ -134,3 +134,20 @@ See [04D](docs/development/increments/04d-iis-status-absolution.md). Strict host
 `app-publisher publication list` discovers recorded attempts without an ID. `publication status ATTEMPT_ID` reports the recorded source, targets, workspace and transition history, with explicit warnings after configuration handoff or possible startup. Both commands are read-only; an unresolved record blocks new attempts in the local store. No automatic resume, journal deletion, manual recovery certification or assertion that a process is no longer running. See [07B](docs/development/increments/07b-interrupted-attempt-diagnostics.md).
 
 For an application requiring HTTPS in Staging, prepare an existing trusted localhost server certificate in LocalMachine/My (with private key and SAN) under operator authority. The optional laboratory bootstrap flag `--https-certificate-thumbprint=THUMBPRINT` selects local HTTPS instead of HTTP using that public certificate reference. Publisher never creates certificates or modifies certificate trust. Health connects to the exact IPv4 loopback interface with normal TLS validation. See [06C](docs/development/increments/06c-local-https.md).
+
+## Explicit GitHub authentication via Git Credential Manager
+
+Windows operators whose existing `git clone` succeeds using Git Credential Manager can opt into that same cached GitHub login using `--github-gcm`. The switch is accepted by all verified-source commands (`lab bootstrap`, `composition inspect-tag`, `version resolve`, `profile generate`, `configuration generate`, `host check`, `plan`, `prepare`, `stage` and `publish`). It is mutually exclusive with `--github-token-stdin`. The default remains an isolated Git operation with no credential helper.
+
+```powershell
+.\app-publisher.exe composition inspect-tag landing-diagnostic v1.0.0.0-preview.1 --github-gcm
+.\app-publisher.exe lab bootstrap landing-lab atom-dev-serviu/landing-composition v1.0.0.0-preview.1 C:\inetpub\landing-lab 45100 --github-gcm
+```
+
+Only an explicitly selected Git Credential Manager helper is enabled under Git's otherwise isolated configuration; `GCM_INTERACTIVE=Never` prevents sign-in prompts. Credentials must already be cached for the user running Publisher, including when the process is elevated. Publisher never reads or persists the GCM token, and does not fall back to it when `--github-token-stdin` is specified. Git HTTPS URL, recursive gitlink owner, pinned commit, tag and topology checks are unchanged. NuGet feed authentication remains independent (`--nuget-credentials-stdin SOURCE`). Git failure details are classified without ever echoing raw stderr (which can contain secrets).
+
+## Ephemeral target NuGet authentication
+
+`prepare`, `stage` and `publish` accept repeatable `--nuget-credentials-stdin SOURCE` (the exact source name from NuGet.Config). GitHub source PAT, if requested, is read first, then username and password/token for each source in flag order, one line each for redirected input; interactive entries are hidden. Coordinated IIS publish still requires interactive confirmation. Feed names accept ASCII letters, digits, underscore, dot and hyphen (first character letter/digit/underscore); duplicates are rejected case-insensitively. Credentials cannot contain whitespace, control characters or semicolons. The flag uses NuGet's Basic credential environment convention, not a credential provider. Explicit credentials are injected only into the restore child process, with build servers disabled; build/publish run with --no-restore and explicit source variables removed. Existing independently configured credentials for other sources are not changed. No parent environment mutation, credential file, profile or journal serialization. Target restore executes trusted source code and may access credentials; this is not a sandbox, and privileged processes, malicious build code, memory dumps or external tooling can expose them. Never restore untrusted repositories with credentials. Package caches are unaffected. CI uses synthetic values only.
+
+Example: `app-publisher publish landing-lab v1.0.0.0-preview.1 Staging --github-token-stdin --nuget-credentials-stdin serviu_private --apply`.

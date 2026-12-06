@@ -5,8 +5,18 @@ namespace Publisher.Grounding;
 
 internal static class GitCommand
 {
-    public static string Run(string workingDirectory, string? token, bool allowLocal, params string[] arguments)
+    public static string Run(string workingDirectory, string? token, bool allowLocal, params string[] arguments) =>
+        Run(workingDirectory, token, allowLocal, useGitCredentialManager: false, arguments);
+
+    public static string Run(string workingDirectory, string? token, bool allowLocal,
+        bool useGitCredentialManager, params string[] arguments)
     {
+        if (useGitCredentialManager && token is not null)
+            throw new InvalidOperationException("GitHub token and Git Credential Manager authentication are mutually exclusive.");
+        if (useGitCredentialManager && (allowLocal ||
+            (arguments[0] is "fetch" or "ls-remote") &&
+            !arguments.Any(a => a.StartsWith("https://github.com/", StringComparison.Ordinal))))
+            throw new InvalidOperationException("Git Credential Manager is restricted to explicit GitHub HTTPS sources.");
         var configDirectory = OwnedWorkspace.Create("app-publisher-git-config-");
         try
         {
@@ -29,7 +39,7 @@ internal static class GitCommand
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
             start.Environment["GCM_INTERACTIVE"] = "Never";
             var settings = new List<(string Key, string Value)> {
-                ("credential.helper", ""), ("http.followRedirects", "false"),
+                ("credential.helper", useGitCredentialManager ? "manager" : ""), ("http.followRedirects", "false"),
                 ("core.hooksPath", hooks.FullName), ("protocol.allow", "never"), ("protocol.https.allow", "always"),
                 ("protocol.file.allow", allowLocal ? "always" : "never"),
                 ("fetch.recurseSubmodules", "false"), ("submodule.recurse", "false"),
@@ -61,11 +71,41 @@ internal static class GitCommand
                 process.WaitForExit();
                 throw new TimeoutException($"Git {arguments[0]} timed out.");
             }
-            _ = stderr.GetAwaiter().GetResult(); // never expose authenticated diagnostics
+            var diagnostic = stderr.GetAwaiter().GetResult(); // never print or persist raw stderr
             if (process.ExitCode != 0)
-                throw new InvalidOperationException($"Git {arguments[0]} failed (exit {process.ExitCode}). Check access, repository state and connectivity.");
+                throw new InvalidOperationException(DescribeFailure(arguments[0], process.ExitCode, diagnostic,
+                    token is not null, useGitCredentialManager));
             return stdout.GetAwaiter().GetResult();
         }
         finally { OwnedWorkspace.Delete(configDirectory); }
+    }
+
+    // Classify known failures without echoing Git stderr. Git or a credential helper
+    // may repeat a remote URL, username or secret in its diagnostic output.
+    internal static string DescribeFailure(string operation, int exitCode, string diagnostic,
+        bool hasToken, bool useGitCredentialManager)
+    {
+        var prefix = $"Git {operation} failed (exit {exitCode}). ";
+        bool Has(string phrase) => diagnostic.Contains(phrase, StringComparison.OrdinalIgnoreCase);
+        if (Has("credential-manager") && (Has("not a git command") || Has("not found")))
+            return prefix + "Git Credential Manager is not installed or available on PATH.";
+        if (Has("could not read Username") || Has("terminal prompts disabled"))
+            return prefix + (hasToken
+                ? "GitHub did not accept the supplied token authentication."
+                : useGitCredentialManager
+                    ? "No usable cached GitHub credential in Git Credential Manager (interactive login is disabled)."
+                    : "No Git credentials available under isolated configuration. Use --github-gcm or --github-token-stdin.");
+        if (Has("authentication failed") || Has("HTTP 401") || Has("HTTP 403") ||
+            Has("repository not found") || Has("access denied"))
+            return prefix + (hasToken
+                ? "GitHub rejected the supplied token or the token cannot access this repository."
+                : useGitCredentialManager
+                    ? "Git Credential Manager authentication was rejected or lacks repository access."
+                    : "GitHub requires authentication. Use --github-gcm or --github-token-stdin.");
+        if (Has("SSL certificate problem") || Has("schannel:") || Has("certificate verify failed"))
+            return prefix + "TLS certificate validation failed; check the Windows/Git certificate configuration.";
+        if (Has("redirect") || Has("moved permanently"))
+            return prefix + "GitHub remote redirect rejected by the isolated source policy.";
+        return prefix + "Check GitHub access, repository state and connectivity (raw Git diagnostics are withheld).";
     }
 }

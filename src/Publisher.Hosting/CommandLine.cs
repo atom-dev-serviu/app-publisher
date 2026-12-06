@@ -23,10 +23,13 @@ public static class CommandLine
 {
     public static int Run(string[] args, TextWriter output, TextWriter error, string? profileDirectory = null, TextReader? input = null)
     {
+        if (args.Length > 0 && args[0] == "install")
+            return StandaloneCommandLine.Run(args, output, error, input);
+
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin] | host check PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin] | publication list | publication status ATTEMPT_ID | publication diff list | publication diff status ATTEMPT_ID | plan PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare PROFILE TAG ENV [--github-token-stdin] | prepare-diff PROFILE TAG ENV [--github-token-stdin] | stage PROFILE TAG ENV [--github-token-stdin] [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin] | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | install OWNER/REPO TAG ENV --root PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply] | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | publication diff list | publication diff status ATTEMPT_ID | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare-diff PROFILE TAG ENV [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
             return 0;
         }
 
@@ -153,8 +156,9 @@ public static class CommandLine
         if (args.Length >= 5 && args[0] == "host" && args[1] == "check")
         {
             var flags = args.Skip(5).ToArray();
-            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            if (!ValidIisFlags(flags)) return Fail("Use at most one of --github-token-stdin or --github-gcm; --absolve-iis-status is optional.");
             bool absolve = flags.Contains("--absolve-iis-status");
+            bool useGitCredentialManager = flags.Contains("--github-gcm");
             string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
             if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
             if (absolve) error.WriteLine(IisWarning);
@@ -162,8 +166,8 @@ public static class CommandLine
             {
                 var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
-                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var runtime = new HostPrerequisiteAlgebra(planning, new IisHostPrerequisiteInspector().Observe);
@@ -180,9 +184,10 @@ public static class CommandLine
         if (args.Length >= 6 && args[0] == "profile" && args[1] == "generate")
         {
             var flags = args.Skip(6).ToArray();
-            if (flags.Any(f => f is not ("--apply" or "--github-token-stdin")) ||
-                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
-                return Fail("Only --apply and --github-token-stdin are accepted, each at most once.");
+            if (flags.Any(f => f is not ("--apply" or "--github-token-stdin" or "--github-gcm")) ||
+                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length ||
+                flags.Contains("--github-token-stdin") && flags.Contains("--github-gcm"))
+                return Fail("Use --apply and at most one of --github-token-stdin or --github-gcm.");
             try
             {
                 var config = ProfileGenerationFile.Read(args[5]);
@@ -193,9 +198,10 @@ public static class CommandLine
                 return request.Match(Succ: req =>
                 {
                     bool authenticated = flags.Contains("--github-token-stdin");
+                    bool useGitCredentialManager = flags.Contains("--github-gcm");
                     string? token = authenticated ? ReadSecret(input) : null;
                     if (authenticated && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
-                    var generated = GenerateFromSource(req, token);
+                    var generated = GenerateFromSource(req, token, useGitCredentialManager);
                     token = null;
                     return generated.Match(Succ: response =>
                     {
@@ -224,10 +230,11 @@ public static class CommandLine
             var flags = args.Skip(7).ToArray();
             const string certificateFlag = "--https-certificate-thumbprint=";
             var certificateFlags = flags.Where(f => f.StartsWith(certificateFlag, StringComparison.Ordinal)).ToArray();
-            if (certificateFlags.Length > 1 || flags.Any(f => f is not ("--apply" or "--github-token-stdin") &&
+            if (certificateFlags.Length > 1 || flags.Any(f => f is not ("--apply" or "--github-token-stdin" or "--github-gcm") &&
                 !f.StartsWith(certificateFlag, StringComparison.Ordinal)) ||
-                flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
-                return Fail("Only --apply, --github-token-stdin and --https-certificate-thumbprint=THUMBPRINT are accepted, each at most once.");
+                (flags.Distinct(StringComparer.Ordinal).Count() != flags.Length ||
+                 flags.Contains("--github-token-stdin") && flags.Contains("--github-gcm")))
+                return Fail("Use --apply, optional --https-certificate-thumbprint, and at most one of --github-token-stdin or --github-gcm.");
             var certificate = certificateFlags.Length == 0
                 ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
                 : LocalHttpsCertificateReference.Transform(new(certificateFlags[0][certificateFlag.Length..]))
@@ -235,6 +242,7 @@ public static class CommandLine
             if (certificate.IsFail) return Fail(certificate.Match(Succ: _ => "", Fail: e => e.ToString()));
             bool apply = flags.Contains("--apply");
             bool authenticated = flags.Contains("--github-token-stdin");
+            bool useGitCredentialManager = flags.Contains("--github-gcm");
             if (!int.TryParse(args[6], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port))
                 return Fail("First port must be a decimal integer.");
             try
@@ -257,7 +265,7 @@ public static class CommandLine
                     if (authenticated && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
                     // Credential lifetime is confined to source acquisition. Neither the
                     // resulting plan nor the IIS provisioning runtime contains the token.
-                    var planned = PlanLaboratoryFromSource(req, token);
+                    var planned = PlanLaboratoryFromSource(req, token, useGitCredentialManager);
                     token = null;
                     return planned.Match(Succ: result =>
                     {
@@ -278,7 +286,7 @@ public static class CommandLine
                         return BootstrapLaboratoryProfile.Get(new(plan)).Run(runtime).Match(
                             Succ: _ => { output.WriteLine("Local IIS resources and Publisher profile created. No applications deployed or started."); return 0; },
                             Fail: e => Fail(e.ToString() + " Inspect the displayed resources before retrying; partial creation is possible."));
-                    }, Fail: _ => Fail("Source inspection failed. Check the selected tag, GitHub access and participant declarations."));
+                    }, Fail: e => Fail("Source inspection failed: " + e.ToString()));
                 }, Fail: e => Fail(e.ToString()));
             }
             catch (Exception) { return Fail("Laboratory bootstrap failed. Check source access, local prerequisites and the displayed plan; inspect partial resources before retrying."); }
@@ -304,7 +312,7 @@ public static class CommandLine
         }
         if (args.Length is 5 or 6 && args[0] == "configuration" && args[1] == "generate")
         {
-            if (args.Length == 6 && args[5] != "--github-token-stdin") return Fail("Only --github-token-stdin is accepted.");
+            if (args.Length == 6 && args[5] is not ("--github-token-stdin" or "--github-gcm")) return Fail("Use --github-token-stdin or --github-gcm.");
             var request = from p in ProfileName.Transform(new(args[2]))
                           from tag in PublicationTag.Transform(new(args[3]))
                           from env in DeploymentEnvironment.Transform(new(args[4]))
@@ -313,13 +321,14 @@ public static class CommandLine
             {
                 try
                 {
-                    string? token = args.Length == 6 ? ReadSecret(input) : null;
-                    if (args.Length == 6 && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
+                    bool useGitCredentialManager = args.Length == 6 && args[5] == "--github-gcm";
+                    string? token = args.Length == 6 && args[5] == "--github-token-stdin" ? ReadSecret(input) : null;
+                    if (args.Length == 6 && args[5] == "--github-token-stdin" && !ValidSecret(token)) return Fail("A nonempty GitHub token is required.");
                     var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                     var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                    var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                    var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
                     var runtime = new ConfigurationTemplateAlgebra(sources,
-                        new TaggedCompositionInspector(token).ReadConfigurationDeclaration, new FileConfigurationTemplates(root).Create);
+                        new TaggedCompositionInspector(token, useGitCredentialManager).ReadConfigurationDeclaration, new FileConfigurationTemplates(root).Create);
                     return GenerateConfigurationTemplates.Get(req).Run(runtime).Match(
                         Succ: r =>
                         {
@@ -344,21 +353,25 @@ public static class CommandLine
                     return Fail("Coordinated local IIS publication requires an interactive terminal for owner configuration confirmation. Use --absolve-iis-status for file-only publication.");
                 flags = flags.Where(f => f != "--apply").ToArray();
             }
-            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            if (!TryPreparationFlags(flags, allowIisAbsolution: true, out flags, out var feeds))
+                return Fail("Invalid preparation flags. Use --github-token-stdin or --github-gcm, optional --absolve-iis-status and repeatable --nuget-credentials-stdin SOURCE.");
             bool absolve = flags.Contains("--absolve-iis-status");
+            bool useGitCredentialManager = flags.Contains("--github-gcm");
             string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
             if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required on stdin.");
+            using var nuget = ReadNuGetCredentials(feeds, input);
+            if (nuget is null) return Fail("Invalid or missing NuGet credentials.");
             if (absolve) error.WriteLine(IisWarning);
             try
             {
                 var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
-                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
+                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
-                var registry = new PreparationWorkspaceRegistry(token);
-                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: publish);
+                var registry = new PreparationWorkspaceRegistry(token, useGitCredentialManager);
+                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: publish, nugetCredentials: nuget);
                 var preparation = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
                 var runtime = new StagingAlgebra(planning, preparation, builder.ObserveArtifacts);
                 var request = from p in ProfileName.Transform(new(args[1]))
@@ -430,21 +443,24 @@ public static class CommandLine
             }
             catch (Exception) { return CheckFailure("Staging failed. Check the profile, sources, build and IIS prerequisites.", absolve); }
         }
-        if (args.Length is 4 or 5 && args[0] == "prepare")
+        if (args.Length >= 4 && args[0] == "prepare")
         {
-            if (args.Length == 5 && args[4] != "--github-token-stdin")
-                return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? ReadSecret(input) : null;
-            if (args.Length == 5 && !ValidSecret(token))
+            if (!TryPreparationFlags(args.Skip(4).ToArray(), allowIisAbsolution: false, out var flags, out var feeds))
+                return Fail("Invalid preparation flags. Use --github-token-stdin or --github-gcm and repeatable --nuget-credentials-stdin SOURCE.");
+            bool useGitCredentialManager = flags.Contains("--github-gcm");
+            string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
+            if (flags.Contains("--github-token-stdin") && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
+            using var nuget = ReadNuGetCredentials(feeds, input);
+            if (nuget is null) return Fail("Invalid or missing NuGet credentials.");
             try
             {
                 var root = profileDirectory ?? Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
-                var registry = new PreparationWorkspaceRegistry(token);
-                var builder = new DotnetArtifactBuilder(registry);
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
+                var registry = new PreparationWorkspaceRegistry(token, useGitCredentialManager);
+                var builder = new DotnetArtifactBuilder(registry, nugetCredentials: nuget);
                 var runtime = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
                 var request = from p in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
@@ -568,8 +584,9 @@ public static class CommandLine
         if (args.Length >= 4 && args[0] == "plan")
         {
             var flags = args.Skip(4).ToArray();
-            if (!ValidIisFlags(flags)) return Fail("Only --github-token-stdin and --absolve-iis-status are accepted once each.");
+            if (!ValidIisFlags(flags)) return Fail("Use at most one of --github-token-stdin or --github-gcm; --absolve-iis-status is optional.");
             bool absolve = flags.Contains("--absolve-iis-status");
+            bool useGitCredentialManager = flags.Contains("--github-gcm");
             string? token = flags.Contains("--github-token-stdin") ? ReadSecret(input) : null;
             if (flags.Contains("--github-token-stdin") && !ValidSecret(token)) return Fail("A nonempty GitHub token is required on stdin.");
             if (absolve) error.WriteLine(IisWarning);
@@ -578,8 +595,8 @@ public static class CommandLine
                 var root = profileDirectory ?? Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var source = new SourceAlgebra(profiles, new GitTagReader(token).Read);
-                var inspect = new SourceInspectionAlgebra(source, new TaggedCompositionInspector(token).Inspect);
+                var source = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
+                var inspect = new SourceInspectionAlgebra(source, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var runtime = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var request = from p in ProfileName.Transform(new(args[1]))
@@ -602,18 +619,19 @@ public static class CommandLine
         }
         if (args.Length is 4 or 5 && args[0] == "composition" && args[1] == "inspect-tag")
         {
-            if (args.Length == 5 && args[4] != "--github-token-stdin")
-                return Fail("Only --github-token-stdin is accepted for credential input.");
-            string? token = args.Length == 5 ? ReadSecret(input) : null;
-            if (args.Length == 5 && !ValidSecret(token))
+            if (args.Length == 5 && args[4] is not ("--github-token-stdin" or "--github-gcm"))
+                return Fail("Use --github-token-stdin or --github-gcm.");
+            bool useGitCredentialManager = args.Length == 5 && args[4] == "--github-gcm";
+            string? token = args.Length == 5 && args[4] == "--github-token-stdin" ? ReadSecret(input) : null;
+            if (args.Length == 5 && args[4] == "--github-token-stdin" && !ValidSecret(token))
                 return Fail("A nonempty GitHub token is required on stdin.");
             try
             {
                 var root = profileDirectory ?? Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
-                var runtime = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
+                var runtime = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
                 var request = from p in ProfileName.Transform(new(args[2]))
                               from tag in PublicationTag.Transform(new(args[3]))
                               select new InspectTaggedComposition.Request(p, tag);
@@ -635,10 +653,11 @@ public static class CommandLine
         }
         if (args.Length is 4 or 5 && args[0] == "version" && args[1] == "resolve")
         {
-            if (args.Length == 5 && args[4] != "--github-token-stdin")
-                return Fail("Only --github-token-stdin is accepted for credential input.");
+            if (args.Length == 5 && args[4] is not ("--github-token-stdin" or "--github-gcm"))
+                return Fail("Use --github-token-stdin or --github-gcm.");
+            bool useGitCredentialManager = args.Length == 5 && args[4] == "--github-gcm";
             string? token = null;
-            if (args.Length == 5)
+            if (args.Length == 5 && args[4] == "--github-token-stdin")
             {
                 token = ReadSecret(input);
                 if (!ValidSecret(token))
@@ -649,7 +668,7 @@ public static class CommandLine
                 var root = profileDirectory ?? Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var runtime = new SourceAlgebra(profiles, new GitTagReader(token).Read);
+                var runtime = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
                 var request = from name in ProfileName.Transform(new(args[2]))
                               from tag in PublicationTag.Transform(new(args[3]))
                               select new ResolvePublicationTag.Request(name, tag);
@@ -743,19 +762,69 @@ public static class CommandLine
 
         return Fail("Unsupported command. No publication was performed. Use --help.");
     }
-    private static bool ValidIisFlags(string[] flags) =>
-        flags.All(f => f is "--github-token-stdin" or "--absolve-iis-status") &&
-        flags.Distinct(StringComparer.Ordinal).Count() == flags.Length;
-
-    private static Fin<GenerateProfile.Response> GenerateFromSource(GenerateProfile.Request request, string? token)
+    private static bool TryPreparationFlags(string[] arguments, bool allowIisAbsolution,
+        out string[] flags, out string[] feeds)
     {
-        var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
+        var ordinary = new List<string>();
+        var sources = new List<string>();
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        flags = [];
+        feeds = [];
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            var flag = arguments[i];
+            if (flag == "--nuget-credentials-stdin")
+            {
+                if (++i >= arguments.Length || !NuGetBuildCredentials.ValidSource(arguments[i]) || !seen.Add(arguments[i]))
+                    return false;
+                sources.Add(arguments[i]);
+            }
+            else if (flag is "--github-token-stdin" or "--github-gcm" || (allowIisAbsolution && flag == "--absolve-iis-status"))
+                ordinary.Add(flag);
+            else return false;
+        }
+        if (!ValidIisFlags(ordinary.ToArray())) return false;
+        flags = ordinary.ToArray();
+        feeds = sources.ToArray();
+        return true;
+    }
+
+    private static NuGetBuildCredentials? ReadNuGetCredentials(string[] sources, TextReader? input)
+    {
+        var credentials = new NuGetBuildCredentials();
+        bool complete = false;
+        try
+        {
+            foreach (var source in sources)
+            {
+                var username = ReadSecret(input, $"NuGet {source} username (hidden): ");
+                if (!NuGetBuildCredentials.ValidValue(username)) return null;
+                var password = ReadSecret(input, $"NuGet {source} password/token (hidden): ");
+                if (!credentials.TryAdd(source, username, password)) return null;
+            }
+            complete = true;
+            return credentials;
+        }
+        finally
+        {
+            if (!complete) credentials.Dispose();
+        }
+    }
+
+    private static bool ValidIisFlags(string[] flags) =>
+        flags.All(f => f is "--github-token-stdin" or "--github-gcm" or "--absolve-iis-status") &&
+        flags.Distinct(StringComparer.Ordinal).Count() == flags.Length &&
+        !(flags.Contains("--github-token-stdin") && flags.Contains("--github-gcm"));
+
+    private static Fin<GenerateProfile.Response> GenerateFromSource(GenerateProfile.Request request, string? token, bool useGitCredentialManager)
+    {
+        var source = new SourceDiscoveryAlgebra(new GitTagReader(token, useGitCredentialManager).Read, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
         return GenerateProfile.Get(request).Run(new ProfileGenerationAlgebra(source));
     }
 
-    private static Fin<PlanLaboratoryProfile.Response> PlanLaboratoryFromSource(PlanLaboratoryProfile.Request request, string? token)
+    private static Fin<PlanLaboratoryProfile.Response> PlanLaboratoryFromSource(PlanLaboratoryProfile.Request request, string? token, bool useGitCredentialManager)
     {
-        var source = new SourceDiscoveryAlgebra(new GitTagReader(token).Read, new TaggedCompositionInspector(token).Inspect);
+        var source = new SourceDiscoveryAlgebra(new GitTagReader(token, useGitCredentialManager).Read, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
         return PlanLaboratoryProfile.Get(request).Run(new LaboratoryPlanningAlgebra(source));
     }
 

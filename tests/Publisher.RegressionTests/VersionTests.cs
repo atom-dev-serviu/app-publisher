@@ -25,6 +25,87 @@ public sealed class VersionTests
     public void Rejects_unsupported_tag_syntax(string tag) =>
         Assert.True(PublicationTag.Transform(new(tag)).Match(Succ: _ => false, Fail: _ => true));
 
+    [Theory]
+    [InlineData("v1.0.0.0")]
+    [InlineData("v1.0.0.0-preview.1")]
+    [InlineData("v1.0.0.0-beta.2")]
+    [InlineData("v1.0.0.0-custom-lab.0")]
+    [InlineData("v0.1")]
+    [InlineData("v0.1.2")]
+    public void Accepts_four_segments_and_optional_context_or_legacy_stable_tags(string value) =>
+        Assert.Equal(value, Tag(value).Value);
+
+    [Theory]
+    [InlineData("v1.0.0.0-preview")]
+    [InlineData("v1.0.0.0-preview.01")]
+    [InlineData("v1.0.0.0-preview.-1")]
+    [InlineData("v1.0.0.0-preview.2147483648")]
+    [InlineData("v1.0.0.2147483648")]
+    [InlineData("v1.0.0-preview.1")]
+    [InlineData("v1.0.0.0-Preview.1")]
+    [InlineData("v1.0.0.0.0")]
+    [InlineData("v1.0.0.0+build")]
+    public void Rejects_incomplete_or_noncanonical_contexts_and_overflow(string value) =>
+        Assert.True(PublicationTag.Transform(new(value)).IsFail);
+
+    [Fact]
+    public void Contextual_versions_select_numeric_latest_without_lexical_ordering()
+    {
+        ImmutableArray<RemoteTagObservation> observed =
+        [
+            new("v1.0.0.0-preview.2", A, null),
+            new("v1.0.0.0-preview.10", A, B),
+            new("v1.0.0.0-preview.9", B, null),
+            new("v0.9.9.9", B, null)
+        ];
+        var accepted = Success(ResolvedPublicationTag.Transform(new(Repository, Tag("v1.0.0.0-preview.10"), observed)));
+        Assert.Equal(B, accepted.TargetObject.Value);
+        Assert.True(ResolvedPublicationTag.Transform(new(Repository, Tag("v1.0.0.0-preview.2"), observed)).IsFail);
+    }
+
+    [Theory]
+    [InlineData("v1.0.0.0-preview.10", "v1.0.0.0-beta.1")]
+    [InlineData("v1.0.0.0-beta.10", "v1.0.0.0-rc.1")]
+    [InlineData("v1.0.0.0-rc.10", "v1.0.0.0")]
+    [InlineData("v1.0.0.0", "v1.0.0.1-preview.1")]
+    [InlineData("v1.0.0.9", "v1.0.1.0")]
+    [InlineData("v1.0.9.9", "v1.1.0.0")]
+    [InlineData("v1.9.9.9", "v2.0.0.0")]
+    [InlineData("v1.0.0.0-lab.2", "v1.0.0.0-lab.10")]
+    public void Precedence_is_independent_of_tag_identity(string older, string newer)
+    {
+        Assert.True(Tag(newer).ComparePrecedence(Tag(older)).Match(Some: n => n > 0, None: () => false));
+        Assert.True(Tag(older).ComparePrecedence(Tag(newer)).Match(Some: n => n < 0, None: () => false));
+        ImmutableArray<RemoteTagObservation> observed = [new(older, A, null), new(newer, B, null)];
+        Assert.Equal(B, Success(ResolvedPublicationTag.Transform(new(Repository, Tag(newer), observed))).TargetObject.Value);
+        Assert.True(ResolvedPublicationTag.Transform(new(Repository, Tag(older), observed)).IsFail);
+    }
+
+    [Fact]
+    public void Unknown_contexts_are_not_silently_ordered_and_stable_supersedes_them()
+    {
+        var left = Tag("v1.0.0.0-lab.1");
+        var right = Tag("v1.0.0.0-preview.1");
+        Assert.True(left.ComparePrecedence(right).IsNone);
+        Assert.True(right.ComparePrecedence(left).IsNone);
+        ImmutableArray<RemoteTagObservation> observed = [new(left.Value, A, null), new(right.Value, B, null)];
+        Assert.True(ResolvedPublicationTag.Transform(new(Repository, left, observed)).IsFail);
+        Assert.True(ResolvedPublicationTag.Transform(new(Repository, right, observed)).IsFail);
+        Assert.Equal(A, Success(ResolvedPublicationTag.Transform(new(Repository, Tag("v1.0.0.0"),
+            observed.Add(new("v1.0.0.0", A, null))))).TargetObject.Value);
+    }
+
+    [Fact]
+    public void Legacy_aliases_keep_exact_identity_and_are_ambiguous_at_equal_precedence()
+    {
+        var legacy = Tag("v1.0");
+        var canonical = Tag("v1.0.0.0");
+        Assert.NotEqual(legacy, canonical);
+        Assert.True(legacy.ComparePrecedence(canonical).Match(Some: n => n == 0, None: () => false));
+        Assert.True(ResolvedPublicationTag.Transform(new(Repository, canonical,
+            [new(legacy.Value, A, null), new(canonical.Value, B, null)])).IsFail);
+    }
+
     [Fact]
     public void Latest_is_numeric_and_annotated_tags_resolve_to_peeled_object()
     {
