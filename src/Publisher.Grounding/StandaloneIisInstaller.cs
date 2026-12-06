@@ -228,7 +228,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             "Standalone IIS provisioning/finalization failed. No automatic cleanup.",
             fixtureDiagnostic);
 
-    private static void StartObject(string type, string property, string name)
+    private void StartObject(string type, string property, string name)
     {
         var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             "System32", "inetsrv", "appcmd.exe");
@@ -247,10 +247,20 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
             throw new TimeoutException("IIS startup outcome is uncertain.");
         }
-        _ = stdout.GetAwaiter().GetResult();
-        _ = stderr.GetAwaiter().GetResult();
+        string result = stdout.GetAwaiter().GetResult();
+        string diagnostic = stderr.GetAwaiter().GetResult();
         if (process.ExitCode != 0)
+        {
+            // Never expose IIS subprocess output in normal operator messages.
+            // Only a disposable and explicitly enabled GitHub Actions IIS
+            // fixture may capture these diagnostics through its injected sink.
+            if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true" &&
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                syntheticIisDiagnostic?.Invoke($"Synthetic IIS {type} startup failed (exit {process.ExitCode}): " +
+                    (diagnostic.Length <= 2048 ? diagnostic : diagnostic[..2048]) + " / " +
+                    (result.Length <= 512 ? result : result[..512]));
             throw new IOException("IIS startup failed.");
+        }
     }
 
     private static void VerifyHealth(StandaloneInstallationPlan.Target target)
