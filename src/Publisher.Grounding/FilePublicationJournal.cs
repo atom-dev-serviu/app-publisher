@@ -26,7 +26,13 @@ public sealed class FilePublicationJournal(string root)
         public IO<ImmutableArray<PublicationAttempt>> List() => IO.lift(() =>
         {
             journal.CheckRoot(false);
-            return Directory.Exists(journal.directory) ? journal.ReadHistory() : ImmutableArray<PublicationAttempt>.Empty;
+            if (!Directory.Exists(journal.directory)) return ImmutableArray<PublicationAttempt>.Empty;
+            // Until the existing planner can reconstruct successful differential
+            // installations, never silently treat that history as absent.
+            var differential = new FileDifferentialPublicationJournal(journal.directory).List().Run();
+            if (differential.Any(a => !a.RecoveryVerified))
+                throw new InvalidOperationException("An unresolved or successful differential journal exists; reconcile it before initial-only planning.");
+            return journal.ReadHistory();
         });
     }
 
@@ -41,7 +47,7 @@ public sealed class FilePublicationJournal(string root)
         return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
 
-    private ImmutableArray<PublicationAttempt> ReadHistory()
+    internal ImmutableArray<PublicationAttempt> ReadHistory()
     {
         var attempts = ImmutableArray.CreateBuilder<PublicationAttempt>();
         foreach (var path in Directory.EnumerateFiles(directory, "attempt-*.json"))
@@ -61,6 +67,8 @@ public sealed class FilePublicationJournal(string root)
             throw new InvalidOperationException("New coordinated attempts must require owner configuration handoff.");
         CheckRoot(true);
         using var gate = Lock(Path.Combine(directory, ".open.lock"));
+        if (new FileDifferentialPublicationJournal(directory).List().Run().Any(a => !a.RecoveryVerified))
+            throw new InvalidOperationException("Differential publication history must be reconciled before opening a first-cut attempt.");
         _ = Require(InitialAttemptAdmission.Transform(new(attempt, ReadHistory())));
         return Write(attempt, overwrite: false);
     });

@@ -49,3 +49,8 @@ Current execution boundary: manual file publication and coordinated local loopba
 ## Contextual version convention — correction to 02A
 
 See [10 — four-part contextual publication tags](10-contextual-publication-tags.md). The stable-only candidate policy is superseded; legacy stable tags remain readable. CI pending.
+| [08 — Landing → Account Management](08-account-management-differential-case.md) | Identidad operacional, decisión diferencial y pruebas de conservación de cuatro participantes compartidos | Modelo y regresiones sintéticas; no es instalación real |
+| [08C — preparación selectiva](08c-selective-differential-preparation.md) | Scope parcial, Feature de preparación + reobservación y `prepare-diff` | Source/build desde repositorios Git locales de fixture; sin despliegue en IIS/SQL. Ver CI PR #2 |
+| [08D — admisión y protocolo diferencial](08d-differential-execution-journal.md) | Manifiesto y evolución diferencial independientes, journal persistente + CAS y orquestación de Work sin adaptador IIS | Laboratorios de journal y efectos simulados; sin despliegues reales. Ver CI PR #2 |
+| [08E — reconciliación con Standalone](08e-standalone-differential-reconciliation.md) | Puertos conservados, verificación de journal previo y CLI `install` selectivo sin perfiles | E2E Windows/IIS sintético 1+1 + modelo sintético 4+1; sin instalación en SERVIU |
+| [08B — observación instalada](08b-read-only-installed-observation.md) | Inspección de archivos reales, presencia de configuración, salud HTTP y Feature `PlanDifferentialPublication` + CLI `plan-diff` | Solo lectura; sin preparación, ejecución ni journal diferencial. Consultar CI del PR #2 |

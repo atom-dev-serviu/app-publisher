@@ -1,0 +1,219 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text.Json;
+using LanguageExt;
+using Publisher.Grounding;
+using Publisher.Spaces.Definitions;
+using Publisher.Work.Sources;
+using Publisher.Work.Standalone;
+using Publisher.Work.Standalone.Features;
+using Xunit;
+
+namespace Publisher.StandaloneTests;
+
+public sealed partial class StandaloneWindowsIisTests
+{
+    [Fact]
+    public void Cross_composition_install_preserves_original_IIS_site_and_installs_only_new_owner()
+    {
+        if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") != "true") return;
+        Assert.True(OperatingSystem.IsWindows());
+        Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        var suffix = Guid.NewGuid().ToString("N")[..10];
+        var owner = "ci" + suffix;
+        var oldRepository = owner + "/z-old-service";
+        var newRepository = owner + "/a-new-service";
+        var landingRepository = owner + "/landing-composition";
+        var managementRepository = owner + "/account-management-composition";
+        var sourceRoot = Path.Combine(Path.GetTempPath(), "publisher-standalone-diff-source-" + suffix);
+        var root = Path.Combine(Environment.GetEnvironmentVariable("SystemDrive") + @"\",
+            "inetpub", "publisher-standalone-diff-" + suffix);
+        var originalPath = Path.Combine(sourceRoot, "old");
+        var nextPath = Path.Combine(sourceRoot, "new");
+        var landingPath = Path.Combine(sourceRoot, "landing");
+        var managementPath = Path.Combine(sourceRoot, "management");
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [oldRepository] = originalPath, [newRepository] = nextPath,
+            [landingRepository] = landingPath, [managementRepository] = managementPath
+        };
+        Exception? failure = null;
+        try
+        {
+            Directory.CreateDirectory(root);
+            Directory.CreateDirectory(sourceRoot);
+            CreateDifferentialParticipant(originalPath, "ZOld");
+            CreateDifferentialParticipant(nextPath, "ANew");
+            var oldCommit = Git(originalPath, "rev-parse", "HEAD").Trim();
+            var newCommit = Git(nextPath, "rev-parse", "HEAD").Trim();
+            CreateDifferentialComposition(landingPath, [
+                new("z-old", oldRepository, "ZOld", oldCommit)
+            ]);
+            CreateDifferentialComposition(managementPath, [
+                new("z-old", oldRepository, "ZOld", oldCommit),
+                new("a-new", newRepository, "ANew", newCommit)
+            ]);
+            var tag = Ok(PublicationTag.Transform(new("v0.1")));
+            var firstPort = Ok(LaboratoryPort.Transform(new(Random.Shared.Next(49000, 59000))));
+            var installedRoot = Ok(WindowsInstallDirectory.Transform(new(root)));
+            var sourceAlgebra = new SourceDiscoveryAlgebra(
+                repository => IO.lift(() => GitTagReader.ReadLocalRepository(sources[repository.Value])),
+                version => IO.lift(() => TaggedCompositionInspector.InspectFixture(version, sources)));
+            var inspected = new StandaloneInspectionAlgebra(sourceAlgebra,
+                new StandaloneIisInspector().Observe);
+            var initial = new InspectStandaloneInstallation.Request(
+                Ok(RepositoryReference.Transform(new(landingRepository))), tag,
+                DeploymentEnvironment.Staging, installedRoot, firstPort);
+            var confirmation = new List<string[]>();
+            var firstInstaller = new StandaloneIisInstaller(false, files =>
+            {
+                confirmation.Add(files.ToArray());
+                foreach (var file in files) File.WriteAllText(file, "{}");
+                return true;
+            }, () => PreparationWorkspaceRegistry.ForFixture(sources));
+            var firstExecution = new StandaloneExecutionAlgebra(inspected, firstInstaller.Install);
+            var original = Ok(ExecuteStandaloneInstallation.Get(new(initial)).Run(firstExecution));
+            Assert.NotEqual(Guid.Empty, original.AttemptId);
+            var oldSite = "z-old-service";
+            var oldDestination = Path.Combine(root, oldSite);
+            var oldManifest = Path.Combine(oldDestination, "publisher.manifest.json");
+            var oldAssembly = Path.Combine(oldDestination, "ZOld.Hosting.dll");
+            Assert.True(File.Exists(oldAssembly));
+            var originalManifestBytes = File.ReadAllBytes(oldManifest);
+            var oldAssemblySha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(oldAssembly)));
+            Assert.Single(confirmation);
+            Assert.Single(confirmation[0]);
+            Assert.Contains(oldSite, confirmation[0][0]);
+
+            var next = new InspectStandaloneDifferentialInstallation.Request(
+                Ok(RepositoryReference.Transform(new(managementRepository))), tag,
+                DeploymentEnvironment.Staging, installedRoot, firstPort);
+            var preview = Ok(InspectStandaloneDifferentialInstallation.Get(next).Run(inspected)).Candidate;
+            Assert.False(preview.HasBlocks);
+            Assert.Equal(oldSite, Assert.Single(preview.Conserved).SiteName);
+            Assert.Equal("a-new-service", Assert.Single(preview.Selected).SiteName);
+            Assert.Equal(firstPort.Value, new Uri(Assert.Single(preview.Conserved).Address.Value).Port);
+            Assert.Equal(firstPort.Value + 1, new Uri(Assert.Single(preview.Selected).Address.Value).Port);
+
+            var diffInstaller = new StandaloneIisInstaller(false, files =>
+            {
+                confirmation.Add(files.ToArray());
+                foreach (var file in files) File.WriteAllText(file, "{}");
+                return true;
+            }, () => PreparationWorkspaceRegistry.ForFixture(sources));
+            var diffExecution = new StandaloneExecutionAlgebra(inspected,
+                diffInstaller.Install, diffInstaller.InstallDifferential);
+            var outcome = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
+            Assert.NotEqual(Guid.Empty, outcome.AttemptId);
+            Assert.Equal(2, confirmation.Count);
+            Assert.Single(confirmation[1]);
+            Assert.Contains("a-new-service", confirmation[1][0]);
+            Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
+            Assert.Equal(oldAssemblySha, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(oldAssembly))));
+
+            var after = Ok(InspectStandaloneDifferentialInstallation.Get(next).Run(inspected)).Candidate;
+            Assert.True(after.AllConserved);
+            Assert.False(after.HasBlocks);
+            Assert.Equal(2, after.Conserved.Count());
+            Assert.Equal(firstPort.Value, new Uri(after.Conserved.Single(t => t.SiteName == oldSite).Address.Value).Port);
+            var attemptsRoot = Path.Combine(root, ".publisher", "attempts");
+            using var journal = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(attemptsRoot,
+                "attempt-" + outcome.AttemptId.ToString("N") + ".json")));
+            var events = journal.RootElement.GetProperty("events");
+            Assert.Equal("Succeeded", events[events.GetArrayLength() - 1].GetProperty("phase").GetString());
+            Assert.Contains(events.EnumerateArray(),
+                e => e.GetProperty("phase").GetString() == "ConservedVerified" &&
+                    e.GetProperty("target").GetString() == oldSite);
+            Assert.DoesNotContain(events.EnumerateArray(),
+                e => e.GetProperty("phase").GetString() == "CopyStarted" &&
+                    e.GetProperty("target").GetString() == oldSite);
+            Assert.True(ExecuteStandaloneDifferentialInstallation.Get(new(next))
+                .Run(diffExecution).IsFail);
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            throw new InvalidOperationException("Synthetic IIS cross-Composition fixture failed. Last phase: " +
+                LastJournalPhase(root), ex);
+        }
+        finally
+        {
+            try
+            {
+                foreach (var site in new[] { "a-new-service", "z-old-service" })
+                {
+                    RemoveDisposableIisObject("site", site, "site.name");
+                    RemoveDisposableIisObject("apppool", site, "apppool.name");
+                }
+                DeleteFixtureTree(root);
+                DeleteFixtureTree(sourceRoot);
+            }
+            catch (Exception) when (failure is not null) { }
+        }
+    }
+
+    private sealed record DifferentialParticipant(string Name, string Repository,
+        string ProjectPrefix, string Commit);
+
+    private static void CreateDifferentialParticipant(string path, string project)
+    {
+        Directory.CreateDirectory(path);
+        Git(path, "init", "--quiet");
+        Git(path, "config", "user.name", "Standalone CI");
+        Git(path, "config", "user.email", "standalone@example.invalid");
+        File.WriteAllText(Path.Combine(path, project + ".Hosting.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(path, "Program.cs"), """
+            var builder = WebApplication.CreateBuilder(args);
+            var app = builder.Build();
+            app.MapGet("/healthz", () => Results.Ok("ready"));
+            app.Run();
+            """);
+        File.WriteAllText(Path.Combine(path, "appsettings.json"), "{}");
+        Git(path, "add", "--all");
+        Git(path, "commit", "--quiet", "-m", "Standalone differential synthetic participant");
+        Git(path, "tag", "v0.1");
+    }
+
+    private static void CreateDifferentialComposition(string path,
+        IReadOnlyList<DifferentialParticipant> participants)
+    {
+        Directory.CreateDirectory(Path.Combine(path, "AppHost"));
+        Git(path, "init", "--quiet");
+        Git(path, "config", "user.name", "Standalone CI");
+        Git(path, "config", "user.email", "standalone@example.invalid");
+        var modules = string.Join("", participants.Select(p =>
+            "[submodule \"" + p.Name + "\"]\n\tpath = services/" + p.Name +
+            "\n\turl = https://github.com/" + p.Repository + ".git\n"));
+        File.WriteAllText(Path.Combine(path, ".gitmodules"), modules);
+        File.WriteAllText(Path.Combine(path, "publication-tags.json"),
+            JsonSerializer.Serialize(new { participants = participants.ToDictionary(
+                p => "services/" + p.Name, _ => "v0.1") }));
+        File.WriteAllText(Path.Combine(path, "publication-configuration.json"),
+            JsonSerializer.Serialize(new { format = 2, applications = participants.Select(p =>
+                new { resource = p.Name + "-hosting", settings = new { } }).ToArray() }));
+        File.WriteAllText(Path.Combine(path, "AppHost", "AppHost.csproj"),
+            "<Project Sdk=\"Aspire.AppHost.Sdk/13.6.5\"><ItemGroup>" +
+            string.Join("", participants.Select(p => "<ProjectReference Include=\"../services/" + p.Name +
+                "/" + p.ProjectPrefix + ".Hosting.csproj\" />")) +
+            "</ItemGroup></Project>");
+        File.WriteAllText(Path.Combine(path, "AppHost", "AppHost.cs"),
+            "using Projects;\nvar builder = DistributedApplication.CreateBuilder(args);\n" +
+            string.Join("", participants.Select(p =>
+                "builder.AddProject<" + p.ProjectPrefix + "_Hosting>(\"" + p.Name +
+                "-hosting\").WithHttpHealthCheck(\"/healthz\");\n")) +
+            "builder.Build().Run();\n");
+        Git(path, "add", "--all");
+        foreach (var participant in participants)
+            Git(path, "update-index", "--add", "--cacheinfo",
+                "160000," + participant.Commit + ",services/" + participant.Name);
+        Git(path, "commit", "--quiet", "-m", "Pinned Standalone multi-Composition synthetic fixture");
+        Git(path, "tag", "v0.1");
+    }
+}

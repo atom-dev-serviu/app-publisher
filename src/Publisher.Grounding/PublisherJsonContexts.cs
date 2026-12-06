@@ -10,6 +10,7 @@ namespace Publisher.Grounding;
 [JsonSerializable(typeof(FileProfileRegistry.StoredProfile), TypeInfoPropertyName = "Profile")]
 [JsonSerializable(typeof(FileBindingRegistry.StoredEnvironment), TypeInfoPropertyName = "Environment")]
 [JsonSerializable(typeof(FilePublicationJournal.StoredAttempt), TypeInfoPropertyName = "Attempt")]
+[JsonSerializable(typeof(FileDifferentialPublicationJournal.StoredAttempt), TypeInfoPropertyName = "DifferentialAttempt")]
 internal partial class PublisherStorageJson : JsonSerializerContext
 {
     internal static PublisherStorageJson Strict { get; } = new(new JsonSerializerOptions

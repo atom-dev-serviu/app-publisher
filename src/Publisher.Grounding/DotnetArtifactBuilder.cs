@@ -65,6 +65,16 @@ public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry,
             Path.Combine(checkout.Workspace.FullName, "artifacts", a.Application.Resource.Value), a.Application.Resource.Value)).ToImmutableArray();
     });
 
+    // A differential preparation intentionally contains only changed artifacts.
+    // All observations remain inside the owned source/build workspace.
+    public IO<ImmutableArray<ArtifactObservation>> ObserveArtifacts(PreparedDifferentialComposition preparation) => IO.lift(() =>
+    {
+        var checkout = registry.RequireOwned(preparation.Workspace);
+        return preparation.Applications.Select(a => ObserveDirectory(checkout.Workspace.FullName,
+            Path.Combine(checkout.Workspace.FullName, "artifacts", a.Application.Resource.Value),
+            a.Application.Resource.Value)).ToImmutableArray();
+    });
+
     private static ArtifactObservation ObserveDirectory(string root, string directory, string resource)
     {
         RequireConfined(root, directory);
