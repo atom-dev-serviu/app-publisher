@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using LanguageExt;
 using VSlices.Spaces;
 
@@ -8,9 +9,12 @@ namespace Publisher.Spaces.Definitions;
 public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstallationPlan>,
     Transformable<StandaloneInstallationPlan.Input, StandaloneInstallationPlan>
 {
+    public sealed record PortOverride(string SiteName, int Port);
+
     public readonly record struct Input(VersionedComposition Composition, DeploymentEnvironment Environment,
         WindowsInstallDirectory Root, LaboratoryPort FirstPort,
-        Option<LocalHttpsCertificateReference> HttpsCertificate = default);
+        Option<LocalHttpsCertificateReference> HttpsCertificate = default,
+        ImmutableArray<PortOverride> PortOverrides = default);
 
     public sealed record Target(CompositionApplication Application, ParticipantRevision Owner,
         string SiteName, WindowsInstallDirectory Destination, IisApplicationPoolReference Pool,
@@ -40,12 +44,19 @@ public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstal
     {
         if (input.Composition is null || input.Environment is null || input.Root is null || input.FirstPort is null)
             return Error.New("Standalone installation requires verified source, environment, root and first port.");
-        if ((long)input.FirstPort.Value + input.Composition.Topology.Applications.Count() - 1 > 65535)
-            return Error.New("Consecutive standalone ports exceed 65535.");
+        var overrides = input.PortOverrides.IsDefault
+            ? ImmutableArray<PortOverride>.Empty : input.PortOverrides;
+        if (overrides.Any(o => o is null || string.IsNullOrWhiteSpace(o.SiteName) ||
+                o.Port is < 1024 or > 65535) ||
+            overrides.Select(o => o.SiteName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != overrides.Length ||
+            overrides.Select(o => o.Port).Distinct().Count() != overrides.Length)
+            return Error.New("Standalone port observations must have unique site identities and admissible, nonoverlapping ports.");
         var targets = new List<Target>();
         var names = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var errors = new List<string>();
         int port = input.FirstPort.Value;
+        var reserved = overrides.Select(o => o.Port).ToHashSet();
+        var used = new HashSet<int>();
         foreach (var app in input.Composition.Topology.Applications.OrderBy(a => a.Resource.Value, StringComparer.Ordinal))
         {
             var owners = input.Composition.Participants.Where(p =>
@@ -68,16 +79,37 @@ public sealed record StandaloneInstallationPlan : DiscreteSpace<StandaloneInstal
                 errors.Add(app.Resource.Value + ": duplicate IIS name '" + name + "'.");
                 continue;
             }
+            var forced = overrides.SingleOrDefault(o =>
+                o.SiteName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            int selectedPort;
+            if (forced is not null)
+                selectedPort = forced.Port;
+            else
+            {
+                while (port <= 65535 && (reserved.Contains(port) || used.Contains(port))) port++;
+                if (port > 65535)
+                {
+                    errors.Add(app.Resource.Value + ": available standalone ports exceed 65535.");
+                    continue;
+                }
+                selectedPort = port++;
+            }
+            if (!used.Add(selectedPort))
+            {
+                errors.Add(app.Resource.Value + ": a port was assigned more than once.");
+                continue;
+            }
             var target =
                 from destination in WindowsInstallDirectory.Transform(new(input.Root.Value + "\\" + name))
                 from pool in IisApplicationPoolReference.Transform(new(name))
                 from address in ApplicationBaseAddress.Transform(new(input.HttpsCertificate.IsSome
-                    ? $"https://localhost:{port}/" : $"http://127.0.0.1:{port}/"))
+                    ? $"https://localhost{selectedPort}/" : $"http://127.0.0.1:{selectedPort}/"))
                 select new Target(app, owner, name, destination, pool, address);
             target.Match(Succ: t => { targets.Add(t); return true; },
                 Fail: e => { errors.Add(app.Resource.Value + ": " + e); return false; });
-            port++;
         }
+        if (overrides.Any(o => !names.Contains(o.SiteName)))
+            errors.Add("Port observations include a site outside the verified Composition.");
         if (errors.Count > 0) return Error.New(string.Join(System.Environment.NewLine, errors));
         return new StandaloneInstallationPlan(input, LanguageExt.Prelude.Seq<Target>(
             input.Composition.Topology.StartupOrder.Select(r =>
