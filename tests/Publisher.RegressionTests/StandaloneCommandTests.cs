@@ -55,7 +55,7 @@ public sealed class StandaloneCommandTests
             "--nuget-credentials-stdin", "GitHub"], output, error));
         Assert.Contains("forbidden", error.ToString());
         error.GetStringBuilder().Clear();
-        Assert.Equal(2, CommandLine.Run([.. args, "--github-token-stdin",
+        Assert.Equal(2, CommandLine.Run([.. args, "--apply", "--github-token-stdin",
             "--nuget-credentials-stdin", "GitHub",
             "--nuget-credentials-stdin", "github"], output, error));
         Assert.Contains("once", error.ToString());
@@ -69,14 +69,41 @@ public sealed class StandaloneCommandTests
         string[] args = ["install", "example/composition", "v0.1", "Staging",
             "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
             "--github-token-stdin", "--nuget-credentials-stdin", "GitHub"];
-        Assert.Equal(2, CommandLine.Run(args, output, error, input: new StringReader("\n")));
+        Assert.Equal(2, CommandLine.Run([.. args, "--apply"], output, error, input: new StringReader("\n")));
         Assert.Contains("fine-grained PAT is required", error.ToString());
         error.GetStringBuilder().Clear();
-        Assert.Equal(2, CommandLine.Run(args, output, error,
+        Assert.Equal(2, CommandLine.Run([.. args, "--apply"], output, error,
             input: new StringReader("synthetic-repo-secret\nuser\n")));
         Assert.Contains("Missing or invalid explicit GitHub Packages", error.ToString());
         Assert.DoesNotContain("synthetic-repo-secret", error.ToString());
         Assert.DoesNotContain("synthetic-repo-secret", output.ToString());
+    }
+
+    [Fact]
+    public void Preview_disallows_package_credentials_without_reading_input()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("not-consumed");
+        Assert.Equal(2, CommandLine.Run(["install", "example/composition", "v0.1",
+            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
+            "--github-token-stdin", "--nuget-credentials-stdin", "GitHub"],
+            output, error, input: input));
+        Assert.Equal("not-consumed", input.ReadLine());
+        Assert.Contains("only with --apply", error.ToString());
+    }
+
+    [Fact]
+    public void Apply_requires_package_credentials_before_reading_input()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("not-consumed");
+        Assert.Equal(2, CommandLine.Run(["install", "example/composition", "v0.1",
+            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
+            "--github-token-stdin", "--apply"], output, error, input: input));
+        Assert.Equal("not-consumed", input.ReadLine());
+        Assert.Contains("--nuget-credentials-stdin", error.ToString());
     }
 
     [Fact]
