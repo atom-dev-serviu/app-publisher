@@ -109,7 +109,7 @@ public sealed class SingleServiceInitTests
     [Theory]
     [InlineData("Git ls-remote failed (exit 128). No usable cached GitHub credential in Git Credential Manager (interactive login is disabled).", "no cached credential")]
     [InlineData("Git ls-remote failed (exit 128). Git Credential Manager is not installed or available on PATH.", "Git Credential Manager is unavailable")]
-    [InlineData("Git ls-remote failed (exit 128). GitHub requires authentication. Use --github-gcm or --github-token-stdin.", "authentication unavailable")]
+    [InlineData("Git ls-remote failed (exit 128). GitHub requires authentication. Use --github-gcm or --github-token-stdin.", "explicit fine-grained PAT was rejected or unavailable")]
     public void Git_source_failures_have_sanitized_actionable_messages(string cause, string expected)
     {
         var message = ServiceInitCommandLine.DescribePreviewFailure(
