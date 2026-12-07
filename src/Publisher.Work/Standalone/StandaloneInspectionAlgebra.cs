@@ -10,7 +10,7 @@ namespace Publisher.Work.Standalone;
 public sealed class StandaloneInspectionAlgebra(
     InspectCompositionSource.Algebra source,
     Func<StandaloneInstallationPlan, IO<StandaloneIisObservation>> observe)
-    : InspectStandaloneInstallation.Algebra
+    : InspectStandaloneInstallation.Algebra, InspectStandaloneDifferentialInstallation.Algebra
 {
     public IO<ImmutableArray<RemoteTagObservation>> ReadTags(RepositoryReference repository) =>
         source.ReadTags(repository);

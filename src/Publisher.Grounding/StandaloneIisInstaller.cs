@@ -9,12 +9,19 @@ namespace Publisher.Grounding;
 
 // New installation only. Preflight happens twice, including immediately before
 // provisioning. Every uncertain effect is journaled and never auto-rolled back.
-public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
+public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
     Action<string>? syntheticIisDiagnostic = null,
     string? token = null, NuGetBuildCredentials? nugetCredentials = null)
 {
+    private readonly bool differentialUseGcm = useGitCredentialManager;
+    private readonly string? differentialToken = token;
+    private readonly NuGetBuildCredentials? differentialNuGetCredentials = nugetCredentials;
+    private readonly Func<IReadOnlyList<string>, bool> differentialConfigurationHandoff = confirmOwnerConfiguration;
+    private readonly Func<PreparationWorkspaceRegistry>? differentialRegistryFactory = createRegistry;
+    private readonly Action<string>? differentialIisDiagnostic = syntheticIisDiagnostic;
+
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
     private Guid InstallCore(StandaloneInstallationPlan plan)
@@ -225,7 +232,7 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             "Standalone IIS provisioning/finalization failed. No automatic cleanup.",
             fixtureDiagnostic);
 
-    private static void StartObject(string type, string property, string name)
+    private void StartObject(string type, string property, string name)
     {
         var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             "System32", "inetsrv", "appcmd.exe");
@@ -244,10 +251,20 @@ public sealed class StandaloneIisInstaller(bool useGitCredentialManager,
             try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
             throw new TimeoutException("IIS startup outcome is uncertain.");
         }
-        _ = stdout.GetAwaiter().GetResult();
-        _ = stderr.GetAwaiter().GetResult();
+        string result = stdout.GetAwaiter().GetResult();
+        string diagnostic = stderr.GetAwaiter().GetResult();
         if (process.ExitCode != 0)
+        {
+            // Never expose IIS subprocess output in normal operator messages.
+            // Only a disposable and explicitly enabled GitHub Actions IIS
+            // fixture may capture these diagnostics through its injected sink.
+            if (Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true" &&
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                syntheticIisDiagnostic?.Invoke($"Synthetic IIS {type} startup failed (exit {process.ExitCode}): " +
+                    (diagnostic.Length <= 2048 ? diagnostic : diagnostic[..2048]) + " / " +
+                    (result.Length <= 512 ? result : result[..512]));
             throw new IOException("IIS startup failed.");
+        }
     }
 
     private static void VerifyHealth(StandaloneInstallationPlan.Target target)

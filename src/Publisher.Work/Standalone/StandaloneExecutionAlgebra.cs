@@ -8,8 +8,9 @@ namespace Publisher.Work.Standalone;
 
 public sealed class StandaloneExecutionAlgebra(
     InspectStandaloneInstallation.Algebra inspection,
-    Func<StandaloneInstallationPlan, IO<Guid>> install)
-    : ExecuteStandaloneInstallation.Algebra
+    Func<StandaloneInstallationPlan, IO<Guid>> install,
+    Func<StandaloneDifferentialCandidate, IO<Guid>>? installDifferential = null)
+    : ExecuteStandaloneInstallation.Algebra, ExecuteStandaloneDifferentialInstallation.Algebra
 {
     public IO<ImmutableArray<RemoteTagObservation>> ReadTags(RepositoryReference repository) =>
         inspection.ReadTags(repository);
@@ -18,4 +19,8 @@ public sealed class StandaloneExecutionAlgebra(
     public IO<StandaloneIisObservation> Observe(StandaloneInstallationPlan plan) =>
         inspection.Observe(plan);
     public IO<Guid> Install(StandaloneInstallationPlan plan) => install(plan);
+    public IO<Guid> InstallDifferential(StandaloneDifferentialCandidate candidate) =>
+        installDifferential is null
+            ? IO.lift<Guid>(() => throw new InvalidOperationException("A differential Standalone execution adapter is required."))
+            : installDifferential(candidate);
 }

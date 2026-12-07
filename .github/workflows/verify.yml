@@ -20,7 +20,7 @@ jobs:
       - name: Validate standalone IIS PowerShell syntax
         shell: powershell
         run: |
-          foreach ($name in @('ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1', 'FinalizeStandaloneIis.ps1')) {
+          foreach ($name in @('SelectStandaloneServicePort.ps1', 'ObserveStandaloneIis.ps1', 'ProvisionStandaloneIis.ps1', 'FinalizeStandaloneIis.ps1')) {
             $path = Join-Path 'src/Publisher.Grounding' $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Standalone resource missing: $name" }
             $tokens = $null
@@ -30,14 +30,19 @@ jobs:
               throw "Standalone PowerShell syntax validation failed: $name : $($errors[0].Message)"
             }
           }
-      # Only the isolated Standalone test assembly is built and executed.
-      # The old profile, lab-bootstrap and publication tests are not CI gates.
+      # Standalone IIS verification plus the reconciled differential/legacy regression suite.
       - name: Restore standalone tests
         run: dotnet restore tests/Publisher.StandaloneTests/Publisher.StandaloneTests.csproj --configfile NuGet.Config
       - name: Build standalone and its runtime dependencies
         run: dotnet build tests/Publisher.StandaloneTests/Publisher.StandaloneTests.csproj -c Release --no-restore
       - name: Run standalone tests
         run: dotnet run --project tests/Publisher.StandaloneTests -c Release --no-build
+      - name: Restore Corte 02 regression tests
+        run: dotnet restore tests/Publisher.RegressionTests/Publisher.RegressionTests.csproj --configfile NuGet.Config
+      - name: Build Corte 02 regression tests
+        run: dotnet build tests/Publisher.RegressionTests/Publisher.RegressionTests.csproj -c Release --no-restore
+      - name: Run Corte 02 and legacy regression tests
+        run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build
       - name: Restore pinned IIS hosting bundle cache
         id: hosting-bundle-cache
         uses: actions/cache/restore@v4
@@ -60,7 +65,7 @@ jobs:
         run: |
           $app = 'artifacts/publisher/app-publisher.dll'
           $helpText = (& dotnet $app --help | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
+          if ($LASTEXITCODE -ne 0 -or ($helpText -notmatch 'install OWNER/REPO TAG ENV' -or $helpText -notmatch 'init OWNER/REPO TAG')) {
             throw 'Standalone CLI command is missing from the packaged help.'
           }
       - name: Publish self-contained Windows single-file executable
@@ -110,3 +115,17 @@ jobs:
           path: artifacts/windows-single-file/
           if-no-files-found: error
           retention-days: 7
+
+  verify-differential-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore Corte 02 regression tests
+        run: dotnet restore tests/Publisher.RegressionTests/Publisher.RegressionTests.csproj --configfile NuGet.Config
+      - name: Build Corte 02 regression tests
+        run: dotnet build tests/Publisher.RegressionTests/Publisher.RegressionTests.csproj -c Release --no-restore
+      - name: Run Corte 02 regression tests without IIS mutation
+        run: dotnet run --project tests/Publisher.RegressionTests -c Release --no-build

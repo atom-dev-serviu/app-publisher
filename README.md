@@ -35,6 +35,9 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm]` | Creates null-only local appsettings templates from the verified source declaration. No build, IIS or SQL effects; never overwrites an existing template directory. |
 | `publication list` | Lists local recorded attempts, including unresolved operations; no mutation or liveness claim. |
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
+| `publication diff list` / `publication diff status ATTEMPT_ID` | Read-only inspection of the legacy differential journal; separate from Standalone. |
+| `plan-diff PROFILE TAG ENV [--github-token-stdin]` | Legacy profile-driven differential plan; read only; not a Standalone installation preview. |
+| `prepare-diff PROFILE TAG ENV [--github-token-stdin]` | Legacy profile-driven selective build/stage; does not install into IIS. |
 | `plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
 | `stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] [--nuget-credentials-stdin SOURCE]...` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
@@ -96,6 +99,16 @@ The Composition tag must be the latest eligible tag: `vMAJOR.MINOR.REVISION.PATC
 This map is not an application inventory. AppHost project references and direct `AddProject<T>` declarations identify the applications and their health routes/dependencies; Git gitlinks identify the pinned commits. Publisher requires each participant tag to resolve to its gitlink and verifies recursive pins. Dynamic or ambiguous AppHost declarations fail closed. The supported first-cut source boundary is explicit HTTPS GitHub repositories in the same owner. A target owner must adopt the manifest and tag convention before publication of the real Composition can be verified.
 
 Preparation executes trusted target build code; Git configuration isolation is not a sandbox for MSBuild or application code. A successful preparation or staging retains the workspace for examination; failures during preparation can also retain it for diagnosis. Do not point a cleanup tool at arbitrary directories.
+
+## Corte 02 — Standalone differential publication
+
+The primary operator command remains `install OWNER/REPO TAG ENV --root ROOT --first-port PORT [--apply]`. It now evaluates verified source and IIS twice to decide which application owners need **Install** and which may be **Conserve** across distinct Compositions. The first successful Standalone journal and each original installed manifest retain their provenance; no profile/binding registration or attempt migration is required.
+
+For Landing → Account Management, shared participant commits, site names, dedicated pools, original ports, directories and installed manifests must match exactly. **Only a new application gets a build/publish, new site/pool, configuration handoff, startup and manifest**. Ports already used by verified conserved sites remain reserved, so an added owner cannot shift them. A conflicting IIS target, missing successful journal, version/commit drift, unsupported upgrade or non-loopback binding **blocks** apply. An all-conserved plan is a preview no-op, not a reinstall. Standalone `ROOT\\.publisher\\attempts` remains the exclusive journal: the differential attempt records `ConservedVerified` for previously installed sites and only `CopyStarted` for the selected site.
+
+This does **not** adopt existing sites by name alone. The original Standalone schema 1 installation carries source/tag provenance and successful journal evidence, but not a complete historical artifact-digest manifest. During selective installation Publisher snapshots hashes of **non-configuration** files of conserved sites, observes health and ownership before and after, and verifies that their contents did not change during the attempt; it does not claim proof of their original compiled bytes. It neither reads operator-managed appsettings values nor touches SQL. Any uncertain post-admission operation remains journaled and requires operator intervention; no automatic rollback.
+
+The earlier profile-driven experimental `plan-diff`, `prepare-diff`, `publication diff list/status` and their separate legacy differential journal are retained for historical investigation, **not** used by Standalone. Consult [08E — Standalone reconciliation](docs/development/increments/08e-standalone-differential-reconciliation.md), [08D historical protocol](docs/development/increments/08d-differential-execution-journal.md) and the [Standalone runbook](docs/development/standalone-installation-runbook.md).
 
 ## Scope and evidence
 

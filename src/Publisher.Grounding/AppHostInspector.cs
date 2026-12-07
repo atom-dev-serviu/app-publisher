@@ -69,7 +69,7 @@ public sealed class AppHostInspector
             m.Expression.ToString() == "DistributedApplication" && m.Name.Identifier.ValueText == "CreateBuilder").ToArray();
         if (builders.Length != 1) throw Invalid("Expected one top-level DistributedApplication.CreateBuilder declaration.");
         var builder = builders[0].Identifier.ValueText;
-        var allowedBuilder = new System.Collections.Generic.HashSet<string>(["AddProject", "AddSqlServer", "Environment", "Build"], StringComparer.Ordinal);
+        var allowedBuilder = new System.Collections.Generic.HashSet<string>(["AddProject", "AddSqlServer", "Environment", "Configuration", "Build"], StringComparer.Ordinal);
         foreach (var id in unit.DescendantNodes().OfType<IdentifierNameSyntax>().Where(x => x.Identifier.ValueText == builder))
             if (id.Parent is not MemberAccessExpressionSyntax member || member.Expression.Span != id.Span ||
                 !allowedBuilder.Contains(member.Name.Identifier.ValueText))
@@ -77,12 +77,46 @@ public sealed class AppHostInspector
 
         var invocations = unit.DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
         var infrastructure = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        // Some Compositions select between persistent and disposable SQL
+        // configurations at runtime. The static topology is unambiguous only
+        // when BOTH branches declare the same constant infrastructure name.
+        // Do not evaluate the runtime condition, configuration or AppHost.
+        var conditionalSqlCalls = new System.Collections.Generic.HashSet<int>();
+        foreach (var variable in variables)
+        {
+            if (variable.Initializer?.Value is not ConditionalExpressionSyntax choice) continue;
+            var sqlBranches = new[] { choice.WhenTrue, choice.WhenFalse };
+            if (!sqlBranches.All(branch => branch.DescendantNodesAndSelf()
+                    .OfType<InvocationExpressionSyntax>().Any(call => Method(call) == "AddSqlServer")))
+                continue;
+            var names = new List<string>();
+            foreach (var branch in sqlBranches)
+            {
+                var calls = branch.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>()
+                    .Where(call => Method(call) == "AddSqlServer").ToArray();
+                if (calls.Length != 1 ||
+                    RequireMember(calls[0]).Expression is not IdentifierNameSyntax receiver ||
+                    receiver.Identifier.ValueText != builder ||
+                    Chain(calls[0]).Last().Span != branch.Span ||
+                    Chain(calls[0]).Skip(1).Any(call => Method(call) is not
+                        ("WithImageTag" or "WithDataVolume" or "WithLifetime")))
+                    throw Invalid("Conditional SQL branches must declare one supported constant-name SQL server each.");
+                names.Add(Literal(calls[0]));
+                conditionalSqlCalls.Add(calls[0].SpanStart);
+            }
+            if (names[0] != names[1] ||
+                !infrastructure.TryAdd(variable.Identifier.ValueText, names[0]))
+                throw Invalid("Conditional SQL branches disagree on the infrastructure identity.");
+        }
         foreach (var i in invocations.Where(i => Method(i) is "AddSqlServer" or "AddDatabase").OrderBy(i => i.SpanStart))
         {
             var member = RequireMember(i);
             var receiver = member.Expression as IdentifierNameSyntax ?? throw Invalid("Dynamic infrastructure receiver.");
             if (Method(i) == "AddSqlServer" ? receiver.Identifier.ValueText != builder : !infrastructure.ContainsKey(receiver.Identifier.ValueText))
                 throw Invalid("Unknown infrastructure resource receiver.");
+            if (Method(i) == "AddSqlServer" && conditionalSqlCalls.Contains(i.SpanStart))
+                continue; // Already accepted as a pair with the same constant identity.
             var outer = Chain(i).Last();
             var variable = TopLevelVariable(outer) ?? throw Invalid("Infrastructure must have a top-level variable.");
             if (!infrastructure.TryAdd(variable, Literal(i))) throw Invalid("Duplicate infrastructure variable.");

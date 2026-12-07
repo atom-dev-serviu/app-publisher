@@ -1,12 +1,12 @@
 # App Publisher — guía operacional Standalone (instalación inicial)
 
-Estado: **Standalone integrado a main; autenticación dual en PR nuevo**. Estas instrucciones describen una instalación real sobre Windows/IIS; ejecutar únicamente en un host propio, autorizado y preparado. No confundir el E2E sintético con una validación en los servidores de Serviu.
+Estado: **PR #9 en evaluación**. Estas instrucciones describen una instalación real sobre Windows/IIS; ejecutar únicamente en un host propio, autorizado y preparado. No confundir el E2E sintético con una validación en los servidores de Serviu.
 
 ## 1. Preparar el host
 
 Se requiere Windows x64 con consola elevada y una política de ejecución de PowerShell que permita ejecutar scripts locales propios, IIS con herramientas de administración, .NET SDK y runtime ASP.NET Core 10, y **AspNetCoreModuleV2 registrado en `system.webServer/globalModules`** (no solamente un DLL en disco). El Hosting Bundle debe estar instalado luego de IIS, o reparado. El volumen debe ser local y fijo; la ruta `--root` debe existir, no ser un enlace y no superponerse con otra aplicación de IIS. Las subcarpetas derivadas de cada participante **no deben existir**.
 
-La Composition debe tener sus tags y gitlinks consistentes. Para repositorios privados puede usarse `--github-token-stdin --nuget-credentials-stdin GitHub` con credenciales ya disponibles en Git Credential Manager; no pegar contraseñas o tokens en comandos ni en los archivos de diagnóstico.
+La Composition debe tener sus tags y gitlinks consistentes. Standalone utiliza exclusivamente credenciales explícitas y efímeras para GitHub y NuGet; no depende de Git Credential Manager ni de credenciales personales persistidas.
 
 Ejemplo de preparación de **una ruta nueva no utilizada**, bajo autorización del administrador:
 
@@ -16,14 +16,11 @@ New-Item -ItemType Directory -Path 'D:\Serviu\Publishing' -Force
 
 El ejemplo de ruta es ilustrativo y **no debe ejecutarse sin comprobar primero que pertenece al operador**.
 
-## 2. Credenciales explícitas y efímeras
+## 2. Credenciales GitHub y NuGet separadas
 
-Standalone exige **dos credenciales diferentes** en cada invocación, tanto preview como apply:
+Cada invocación de `install` requiere `--github-token-stdin` para el fine-grained PAT de lectura de los repositorios de la Composition y `--nuget-credentials-stdin GitHub` para el usuario y PAT classic de GitHub Packages (`read:packages`). El source `GitHub` es ilustrativo: sustituir por el identificador exacto en NuGet.Config. Ningún token se escribe en argv ni journal. Los secretos se solicitan mediante consola sin eco/entrada estándar, y las credenciales de paquetes pasan temporalmente solo al proceso de restauración.
 
-- `--github-token-stdin`: fine-grained PAT con `Contents: read` para el repositorio Composition y todos sus participantes privados.
-- `--nuget-credentials-stdin GitHub`: usuario de GitHub y **PAT classic con `read:packages`**, únicamente para el feed NuGet cuyo nombre configurado sea `GitHub`. Cambiar `GitHub` por el nombre exacto del source en NuGet.Config.
-
-Los argumentos indican **canales y nombres de fuente**, nunca el texto de los PAT. El ejecutable los solicita en modo oculto: primero PAT del repositorio, después usuario y PAT de paquetes. No se admite `--github-gcm` en Standalone. No conservar secretos en archivos, variables permanentes, historial, journal ni logs. Las credenciales NuGet se inyectan al proceso `dotnet restore` y no se usan en `build` o `publish`. Los administradores del host siguen pudiendo inspeccionar entornos de procesos: los PAT deben tener permisos mínimos y duración limitada.
+El mismo contrato se aplica a la instalación diferencial. No se usa `--github-gcm` en Standalone. La inyección de NuGet mediante entorno del proceso hijo no constituye aislamiento frente al administrador del host; usar siempre PAT de alcance mínimo y vida limitada.
 
 ## 3. Previsualizar antes de mutar
 
@@ -61,6 +58,22 @@ ROOT\<repositorio>\publisher.manifest.json
 Comprobar que el último evento del intento sea `Succeeded`, que cada manifiesto tenga el `attemptId` y las revisiones correctas, que los sitios y pools pertenezcan al repositorio esperado, y que los health checks respondan sin depender del publicador.
 
 **Inicio tras reinicio:** `ServerAutoStart` y `AutoStart` hacen que IIS intente iniciar sitios y pools al arrancar Windows. No se activa `AlwaysRunning` ni `preloadEnabled`: la aplicación ASP.NET Core puede comenzar a atender con la primera solicitud. La prueba automática inspecciona los flags persistidos; **no equivale a un ensayo de reinicio de máquina**, que debe hacerse aparte en un laboratorio controlado.
+
+## Differential installations sharing previously installed participants
+
+The same `install` entrypoint now supports a Composition that needs both **Conserve** and **Install**, with no prior profile/binding registration. For example, after a verified Standalone Landing installation:
+
+```powershell
+.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin --nuget-credentials-stdin GitHub
+```
+
+Use the **same authorized deployment root, environment and initial port seed** as the existing installation. The preview verifies the original manifest and its successful Standalone journal, reads the actual isolated IIS port for each conserved owner, and reserves that port. It assigns a distinct available port to each new owner, so adding Account Management does not shift the four existing ports. Check the resulting per-resource `Conserve`/`Install` classifications and addresses, not merely the number of resources.
+
+Only after a clean preview and a separate operator authorization, `--apply` builds and provisions the `Install` owners and asks for the configuration of **only those new applications**. It revalidates every conserved participant, probes health and checks non-configuration file hashes before and after. It does not copy/restart existing Hosting, rewrite its `publisher.manifest.json`, or rewrite the original journal.
+
+Any `Block`, unknown/failed original attempt, changed participant tag or commit, missing manifest, inconsistent IIS binding/port, missing or stopped worker, unexpected symlink or occupied target forbids publication. `Update` to a new commit remains unsupported. A successful differential attempt is recorded in the same `ROOT\.publisher\attempts` directory, under the same exclusive lock, with its own `ConservedVerified` evidence.
+
+**Do not use this command to repair an `InterventionRequired` initial attempt.** In particular, the earlier local failed initial attempt described in the standalone checkpoint must be reconciled manually; this path never deletes or adopts its remnants. Do not enable real SERVIU deployment merely because the synthetic Windows laboratory passes.
 
 ## 6. Fallas y recuperación
 

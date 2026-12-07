@@ -76,6 +76,8 @@ try {
             $siteStarted = $false
             $poolStarted = $false
             $poolConfigurationMatches = $false
+            $observedPort = $null
+            $observedScheme = $null
             if ($siteExists) {
                 $siteAutoStart = [bool]$site.ServerAutoStart
                 $siteStarted = $site.State.ToString() -eq 'Started'
@@ -102,6 +104,12 @@ try {
                         $pool -eq $name -and
                         @($allApps | Where-Object { $_.ApplicationPoolName -eq $name }).Count -eq 1
                     $noForeign = $site.Applications.Count -eq 1 -and $rootApp.VirtualDirectories.Count -eq 1
+                }
+                if ($site.Bindings.Count -eq 1 -and
+                    $site.Bindings[0].BindingInformation -match '^127\.0\.0\.1:(\d+):$' -and
+                    $site.Bindings[0].Protocol -in @('http','https')) {
+                    $observedPort = [int]$Matches[1]
+                    $observedScheme = [string]$site.Bindings[0].Protocol
                 }
                 $bindingMatches = $site.Bindings.Count -eq 1 -and
                     $site.Bindings[0].Protocol -eq $scheme -and
@@ -198,6 +206,8 @@ try {
                 SiteStarted = $siteStarted
                 PoolStarted = $poolStarted
                 PoolConfigurationMatches = $poolConfigurationMatches
+                ObservedPort = $observedPort
+                ObservedScheme = $observedScheme
             }
         }
         [ordered]@{

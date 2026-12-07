@@ -75,12 +75,12 @@ internal sealed class VerifiedArtifactMaterializer
     // After the explicit owner handoff, the one environment settings file is
     // no longer Publisher-owned content. Check identity/presence/type only;
     // never open, read, hash or print its effective values.
-    public void VerifyAfterConfiguration(DeploymentEnvironment environment)
+    public void VerifyAfterConfiguration(DeploymentEnvironment environment, bool allowWebConfigHandoff = false)
     {
         string name = $"appsettings.{environment.Value}.json";
         if (!manifest.Files.Any(f => f.RelativePath == name))
             throw new IOException("The accepted artifact lacks its environment configuration template.");
-        VerifyTree(destination, manifest.Files, createdDirectories, name);
+        VerifyTree(destination, manifest.Files, createdDirectories, name, allowWebConfigHandoff ? "web.config" : null);
     }
 
     // Validate the whole current tree before deleting anything. A partial or
@@ -111,7 +111,7 @@ internal sealed class VerifiedArtifactMaterializer
             throw new IOException("Initial destination recovery could not be verified.");
     }
 
-    private static void VerifyTree(string root, IEnumerable<ArtifactFile> expected, System.Collections.Generic.HashSet<string>? directories, string? ownerManagedFile = null)
+    private static void VerifyTree(string root, IEnumerable<ArtifactFile> expected, System.Collections.Generic.HashSet<string>? directories, string? ownerManagedFile = null, string? secondOwnerManagedFile = null)
     {
         RequireUnlinkedDirectory(root);
         var files = expected.ToDictionary(f => Confined(root, f.RelativePath), StringComparer.OrdinalIgnoreCase);
@@ -133,7 +133,8 @@ internal sealed class VerifiedArtifactMaterializer
                 }
                 if (!files.TryGetValue(entry.FullName, out var expectedFile) || !seen.Add(entry.FullName))
                     throw new IOException("Unexpected file in materialized tree.");
-                if (ownerManagedFile is not null && expectedFile.RelativePath == ownerManagedFile)
+                if ((ownerManagedFile is not null && expectedFile.RelativePath == ownerManagedFile) ||
+                    (secondOwnerManagedFile is not null && expectedFile.RelativePath == secondOwnerManagedFile))
                     RequireRegularFile(entry.FullName);
                 else RequireDigest(entry.FullName, expectedFile);
             }

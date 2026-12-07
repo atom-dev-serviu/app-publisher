@@ -23,7 +23,7 @@ internal static class StandaloneCommandLine
         var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
         var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
         var feeds = new List<string>();
-        var regularOptions = new List<string>();
+        var regular = new List<string>();
         for (int index = 0; index < options.Length; index++)
         {
             if (options[index] == "--nuget-credentials-stdin")
@@ -33,13 +33,13 @@ internal static class StandaloneCommandLine
                     return Fail("Each NuGet source must be named once after --nuget-credentials-stdin.");
                 feeds.Add(options[index]);
             }
-            else regularOptions.Add(options[index]);
+            else regular.Add(options[index]);
         }
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            regularOptions.Count(x => x == "--github-token-stdin") != 1 || feeds.Count == 0 ||
-            regularOptions.Contains("--github-gcm") || regularOptions.Count(x => x == "--apply") > 1 ||
-            regularOptions.Count != 5 + (apply ? 1 : 0) + cert.Length ||
+            regular.Count(x => x == "--github-token-stdin") != 1 || feeds.Count == 0 ||
+            regular.Contains("--github-gcm") || regular.Count(x => x == "--apply") > 1 ||
+            regular.Count != 5 + (apply ? 1 : 0) + cert.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
             return Fail("Specify --root, --first-port, --github-token-stdin and --nuget-credentials-stdin SOURCE; --github-gcm is forbidden for Standalone.");
@@ -56,20 +56,20 @@ internal static class StandaloneCommandLine
                      select (repository, tag, environment, destination, first, https);
         return parsed.Match(Succ: request =>
         {
-            // No secrets in argv or journals. The first prompt is the repository
-            // fine-grained PAT, followed by feed username and classic package PAT.
+            // Credentials are entered via the console/stdin and never argv.
             var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
             if (!CommandLine.ValidSecret(token))
                 return Fail("A nonempty GitHub fine-grained PAT is required.");
             using var nuget = CommandLine.ReadNuGetCredentials(feeds.ToArray(), input);
-            if (nuget is null) return Fail("Missing or invalid explicit GitHub Packages credentials.");
+            if (nuget is null)
+                return Fail("Missing or invalid explicit GitHub Packages credentials.");
             try
             {
                 var source = new SourceDiscoveryAlgebra(
                     new GitTagReader(token).Read,
                     new TaggedCompositionInspector(token).Inspect);
                 var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
-                var inspection = new InspectStandaloneInstallation.Request(request.repository, request.tag,
+                var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
                 if (apply)
                 {
@@ -80,8 +80,8 @@ internal static class StandaloneCommandLine
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
                     }, token: token, nugetCredentials: nuget);
-                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install);
-                    return ExecuteStandaloneInstallation.Get(new(inspection)).Run(execution).Match(
+                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install, installer.InstallDifferential);
+                    return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
                             output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
@@ -89,18 +89,24 @@ internal static class StandaloneCommandLine
                         },
                         Fail: _ => Fail("Standalone installation did not complete. Do not retry automatically; inspect the durable journal under ROOT\\.publisher\\attempts and the current IIS state."));
                 }
-                return InspectStandaloneInstallation.Get(new(request.repository, request.tag,
-                    request.environment, request.destination, request.first, request.https)).Run(runtime).Match(
+                return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>
                     {
-                        var coincidence = result.Coincidence;
-                        var version = coincidence.Plan.Composition.Version;
+                        var candidate = result.Candidate;
+                        var version = candidate.Plan.Composition.Version;
                         output.WriteLine($"Verified Composition: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
-                        foreach (var item in coincidence.Items)
-                            output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Kind}\t{item.Diagnostic}");
-                        output.WriteLine("Preview only. No IIS, files or application configuration changed.");
-                        return coincidence.AllCreation ? 0 : Fail("Standalone installation is not a clean creation candidate for every application.");
-                    }, Fail: e => Fail("Standalone inspection failed: " + e));
+                        foreach (var item in candidate.Decisions)
+                            output.WriteLine($"{item.Target.SiteName}\t{item.Target.Owner.Source.Repository.Value}\t{item.Target.Owner.Source.Commit.Value}\t{item.Target.Destination.Value}\t{item.Target.Address.Value}\t{item.Operation.Value}\t{item.Explanation}");
+                        output.WriteLine("Preview only; any conserved installations keep their original paths, ports, processes and origin manifests.");
+                        if (candidate.AllConserved)
+                        {
+                            output.WriteLine("All pinned applications are verified as conserved; there is nothing to install.");
+                            return 0;
+                        }
+                        return candidate.HasBlocks
+                            ? Fail("One or more Standalone resources have unverified origin, incorrect bindings or conflicting targets. No install is authorized.")
+                            : 0;
+                    }, Fail: e => Fail("Standalone differential inspection failed: " + e));
             }
             catch (Exception)
             {

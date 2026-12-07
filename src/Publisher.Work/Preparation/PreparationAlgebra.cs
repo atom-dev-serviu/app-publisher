@@ -12,7 +12,7 @@ public sealed class PreparationAlgebra(ResolvePublicationTag.Algebra sources,
     Func<PreparationWorkspace, CompositionApplication, DeploymentEnvironment, IO<Unit>> restore,
     Func<PreparationWorkspace, CompositionApplication, DeploymentEnvironment, IO<Unit>> build,
     Func<PreparationWorkspace, CompositionApplication, DeploymentEnvironment, IO<ArtifactObservation>> publish)
-    : PrepareComposition.Algebra
+    : PrepareComposition.Algebra, PrepareDifferentialComposition.Algebra
 {
     public IO<Option<Profile>> Find(ProfileName name) => sources.Find(name);
     public IO<ImmutableArray<RemoteTagObservation>> ReadTags(RepositoryReference repository) => sources.ReadTags(repository);
