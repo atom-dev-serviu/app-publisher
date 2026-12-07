@@ -18,14 +18,14 @@ El ejemplo de ruta es ilustrativo y **no debe ejecutarse sin comprobar primero q
 
 ## 2. Credenciales GitHub y NuGet separadas
 
-Cada invocación de `install` requiere `--github-token-stdin` para el fine-grained PAT de lectura de los repositorios de la Composition y `--nuget-credentials-stdin GitHub` para el usuario y PAT classic de GitHub Packages (`read:packages`). El source `GitHub` es ilustrativo: sustituir por el identificador exacto en NuGet.Config. Ningún token se escribe en argv ni journal. Los secretos se solicitan mediante consola sin eco/entrada estándar, y las credenciales de paquetes pasan temporalmente solo al proceso de restauración.
+Cada invocación de `install` requiere `--github-token-stdin` para leer los repositorios de la Composition. Solo la ejecución con `--apply` requiere `--nuget-credentials-stdin GitHub` para el usuario y PAT classic de GitHub Packages (`read:packages`); el preview no ejecuta restauración NuGet. El source `GitHub` es ilustrativo: sustituir por el identificador exacto en NuGet.Config. Ningún token se escribe en argv ni journal. En consola interactiva los secretos aparecen como asteriscos (sin revelar sus caracteres) y el usuario de GitHub se escribe visiblemente; con stdin redirigido no se imprime ninguno. Las credenciales de paquetes pasan temporalmente solo al proceso de restauración.
 
 El mismo contrato se aplica a la instalación diferencial. No se usa `--github-gcm` en Standalone. La inyección de NuGet mediante entorno del proceso hijo no constituye aislamiento frente al administrador del host; usar siempre PAT de alcance mínimo y vida limitada.
 
 ## 3. Previsualizar antes de mutar
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin --nuget-credentials-stdin GitHub
+.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin
 ```
 
 Verificar explícitamente el commit de la Composition, los participantes, los sitios/pools, los destinos y la clasificación de todos. La vista previa no escribe en IIS ni modifica los destinos de despliegue. La ejecución de scripts embebidos utiliza un espacio temporal privado que se elimina al terminar. Si hay `MissingIisSite`, `MissingDeploymentDirectory` o `FalseCoincidence`, **no proceder**. El preflight se repite antes de aprovisionar porque el estado de IIS puede cambiar entre inspección y ejecución.
@@ -64,7 +64,7 @@ Comprobar que el último evento del intento sea `Succeeded`, que cada manifiesto
 The same `install` entrypoint now supports a Composition that needs both **Conserve** and **Install**, with no prior profile/binding registration. For example, after a verified Standalone Landing installation:
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin --nuget-credentials-stdin GitHub
+.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin
 ```
 
 Use the **same authorized deployment root, environment and initial port seed** as the existing installation. The preview verifies the original manifest and its successful Standalone journal, reads the actual isolated IIS port for each conserved owner, and reserves that port. It assigns a distinct available port to each new owner, so adding Account Management does not shift the four existing ports. Check the resulting per-resource `Conserve`/`Install` classifications and addresses, not merely the number of resources.
