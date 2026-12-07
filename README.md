@@ -37,7 +37,7 @@ Use `dotnet artifacts/publisher/app-publisher.dll` in place of `app-publisher` i
 | `publication status ATTEMPT_ID` | Reads persisted attempt evidence; no arbitrary event-writing command. |
 | `publication diff list` / `publication diff status ATTEMPT_ID` | Read-only inspection of the legacy differential journal; separate from Standalone. |
 | `plan-diff PROFILE TAG ENV [--github-token-stdin]` | Legacy profile-driven differential plan; read only; not a Standalone installation preview. |
-| `prepare-diff PROFILE TAG ENV [--github-token-stdin]` | Legacy profile-driven selective build/stage; does not install into IIS. |
+| `prepare-diff PROFILE TAG ENV --github-token-stdin --nuget-credentials-stdin SOURCE` | Legacy profile-driven selective build/stage; requires explicit repository fine-grained PAT and separate packages PAT; does not install into IIS. |
 | `plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status]` | Inspects prepared local IIS resources without modifying them; returns a candidate, not authorization. |
 | `prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]...` | Obtains a fresh verified source, restores, builds and publishes all applications to a temporary workspace, with artifact digests. |
 | `stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] [--nuget-credentials-stdin SOURCE]...` | Combines planning and preparation, re-observes the targets and rechecks artifact hashes and observed aggregate file-byte capacity. No deployment. |
