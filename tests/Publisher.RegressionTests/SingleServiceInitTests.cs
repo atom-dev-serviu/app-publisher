@@ -51,9 +51,43 @@ public sealed class SingleServiceInitTests
         using var output = new StringWriter();
         using var errors = new StringWriter();
         Assert.Equal(2, CommandLine.Run(
-            ["init", "atom-dev-serviu/api-gateway-segurity", "v1.0.0.0-preview.1"],
+            ["init", "v1.0.0.0-preview.1"],
             output, errors));
         Assert.Contains("--root", errors.ToString());
+    }
+
+    [Fact]
+    public void Init_rejects_repository_and_ambient_credential_arguments_before_reading_tokens()
+    {
+        foreach (var args in new[]
+        {
+            new[] { "init", "atom-dev-serviu/api-gateway-security", "v1.0.0.0-preview.1",
+                "--root", @"C:\inetpub\Serviu", "--first-port", "45100" },
+            new[] { "init", "v1.0.0.0-preview.1", "--root", @"C:\inetpub\Serviu",
+                "--first-port", "45100", "--github-gcm" },
+            new[] { "init", "v1.0.0.0-preview.1", "--root", @"C:\inetpub\Serviu",
+                "--first-port", "45100", "--github-token-stdin" }
+        })
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("unconsumed-token");
+            Assert.Equal(2, CommandLine.Run(args, output, error, input: input));
+            Assert.Equal("unconsumed-token", input.ReadLine());
+        }
+    }
+
+    [Fact]
+    public void Init_apply_requests_distinct_repository_and_package_credentials()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("synthetic-fine-grained\\nfixture-user\\n");
+        Assert.Equal(2, CommandLine.Run(["init", "v1.0.0.0-preview.1",
+            "--root", @"C:\inetpub\Serviu", "--first-port", "45100", "--apply"],
+            output, error, input: input));
+        Assert.Contains("Missing or invalid explicit GitHub Packages", error.ToString());
+        Assert.DoesNotContain("synthetic-fine-grained", output.ToString() + error.ToString());
     }
 
     [Theory]
