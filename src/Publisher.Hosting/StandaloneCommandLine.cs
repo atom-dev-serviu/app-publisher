@@ -15,39 +15,25 @@ internal static class StandaloneCommandLine
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
-        if (args.Length < 8 || args[0] != "install")
-            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT --github-token-stdin [--nuget-credentials-stdin SOURCE] [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
+        if (args.Length < 7 || args[0] != "install")
+            return Fail("Usage: install NAME TAG ENV --root WINDOWS_PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
         var options = args.Skip(4).ToArray();
         bool apply = options.Contains("--apply");
         var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
         var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
         var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
-        var feeds = new List<string>();
-        var regular = new List<string>();
-        for (int index = 0; index < options.Length; index++)
-        {
-            if (options[index] == "--nuget-credentials-stdin")
-            {
-                if (++index >= options.Length || !NuGetBuildCredentials.ValidSource(options[index]) ||
-                    feeds.Contains(options[index], StringComparer.OrdinalIgnoreCase))
-                    return Fail("Each NuGet source must be named once after --nuget-credentials-stdin.");
-                feeds.Add(options[index]);
-            }
-            else regular.Add(options[index]);
-        }
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            regular.Count(x => x == "--github-token-stdin") != 1 || (apply && feeds.Count == 0) || (!apply && feeds.Count != 0) ||
-            regular.Contains("--github-gcm") || regular.Count(x => x == "--apply") > 1 ||
-            regular.Count != 5 + (apply ? 1 : 0) + cert.Length ||
+            options.Count(x => x == "--apply") > 1 ||
+            options.Length != 4 + (apply ? 1 : 0) + cert.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
-            return Fail("Specify --root, --first-port and --github-token-stdin; --nuget-credentials-stdin SOURCE is required only with --apply; --github-gcm is forbidden for Standalone.");
+            return Fail("Specify --root and --first-port, with optional --apply and HTTPS certificate reference. Authentication is prompted automatically.");
         var certificate = cert.Length == 0
             ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
             : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
                 .Map(c => LanguageExt.Prelude.Some(c));
-        var parsed = from repository in RepositoryReference.Transform(new(args[1]))
+        var parsed = from repository in ResolveCompositionRepository(args[1])
                      from tag in PublicationTag.Transform(new(args[2]))
                      from environment in DeploymentEnvironment.Transform(new(args[3]))
                      from destination in WindowsInstallDirectory.Transform(new(root[0]))
@@ -60,7 +46,8 @@ internal static class StandaloneCommandLine
             var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
             if (!CommandLine.ValidSecret(token))
                 return Fail("A nonempty GitHub fine-grained PAT is required.");
-            using var nuget = apply ? CommandLine.ReadNuGetCredentials(feeds.ToArray(), input) : null;
+            using var nuget = apply
+                ? CommandLine.ReadNuGetCredentials(["GitHub"], input) : null;
             if (apply && nuget is null)
                 return Fail("Missing or invalid explicit GitHub Packages credentials.");
             try
@@ -115,5 +102,17 @@ internal static class StandaloneCommandLine
                     : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
             }
         }, Fail: e => Fail(e.ToString()));
+    }
+
+    // Internal deployment convention. NAME must be a bare, lowercase
+    // composition prefix, never an arbitrary owner/repository or remote URL.
+    internal static Fin<RepositoryReference> ResolveCompositionRepository(string name)
+    {
+        if (name.Length is < 1 or > 64 ||
+            !name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')
+            || name[0] == '-' || name[^1] == '-' || name.Contains("--", StringComparison.Ordinal))
+            return Fin<RepositoryReference>.Fail(
+                LanguageExt.Common.Error.New("Invalid internal Composition name."));
+        return RepositoryReference.Transform(new("atom-dev-serviu/" + name + "-composition"));
     }
 }
