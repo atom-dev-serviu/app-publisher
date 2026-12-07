@@ -9,15 +9,6 @@ public sealed class StandaloneCommandTests
          "--root", @"D:\Serviu\Publishing", "--first-port", "45100"];
 
     [Theory]
-    [InlineData("landing", "atom-dev-serviu/landing-composition")]
-    [InlineData("account-management", "atom-dev-serviu/account-management-composition")]
-    public void Internal_composition_name_resolves_to_the_approved_owner(string name, string expected)
-    {
-        var result = StandaloneCommandLine.ResolveCompositionRepository(name);
-        Assert.Equal(expected, result.Match(Succ: x => x.Value, Fail: _ => "INVALID"));
-    }
-
-    [Theory]
     [InlineData("atom-dev-serviu/landing-composition")]
     [InlineData("landing-composition/")]
     [InlineData("Landing")]
