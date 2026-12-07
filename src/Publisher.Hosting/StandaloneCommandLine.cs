@@ -111,7 +111,7 @@ internal static class StandaloneCommandLine
         if (name.Length is < 1 or > 64 ||
             !name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')
             || name[0] == '-' || name[^1] == '-' || name.Contains("--", StringComparison.Ordinal))
-            return Fin<RepositoryReference>.Fail;
+            return Fin.Fail<RepositoryReference>("Invalid internal Composition name.");
         return RepositoryReference.Transform(new("atom-dev-serviu/" + name + "-composition"));
     }
 }
