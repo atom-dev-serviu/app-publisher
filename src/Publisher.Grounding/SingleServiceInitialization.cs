@@ -13,7 +13,8 @@ namespace Publisher.Grounding;
 
 // Standalone single-owner IIS installation. Does not infer an Aspire Composition.
 // This path provisions exactly one HTTP loopback site, without DNS/TLS bindings.
-public sealed class SingleServiceInitialization(bool useGitCredentialManager = false)
+public sealed class SingleServiceInitialization(bool useGitCredentialManager = false,
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null)
 {
     internal static bool IsGateway(ResolvedPublicationTag version) =>
         version.Repository.Value is "atom-dev-serviu/api-gateway-security" or
@@ -154,7 +155,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
 
     private void Revalidate(SingleServiceInitPlan accepted)
     {
-        var latest = new GitTagReader(useGitCredentialManager: useGitCredentialManager)
+        var latest = new GitTagReader(token, useGitCredentialManager)
             .Read(accepted.Version.Repository).Run();
         var version = Require(ResolvedPublicationTag.Transform(new(
             accepted.Version.Repository, accepted.Version.Tag, latest)));
@@ -168,7 +169,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     private void VerifyCheckout(ResolvedPublicationTag version, string source)
     {
         string Git(params string[] arguments) =>
-            GitCommand.Run(source, null, false, useGitCredentialManager, arguments);
+            GitCommand.Run(source, token, false, useGitCredentialManager, arguments);
         var remote = "https://github.com/" + version.Repository.Value + ".git";
         Git("init", "--quiet");
         Git("fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules",
@@ -203,7 +204,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         return candidates[0];
     }
 
-    private static void RunDotnet(string directory, params string[] arguments)
+    private void RunDotnet(string directory, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -212,6 +213,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             CreateNoWindow = true
         };
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        nugetCredentials?.Configure(start, arguments[0]);
         using var process = Process.Start(start) ??
             throw new IOException("The .NET SDK could not start.");
         var stdout = process.StandardOutput.ReadToEndAsync();
