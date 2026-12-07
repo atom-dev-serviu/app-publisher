@@ -16,7 +16,7 @@ internal static class StandaloneCommandLine
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
         if (args.Length < 8 || args[0] != "install")
-            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT --github-token-stdin --nuget-credentials-stdin SOURCE [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
+            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT --github-token-stdin [--nuget-credentials-stdin SOURCE] [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
         var options = args.Skip(4).ToArray();
         bool apply = options.Contains("--apply");
         var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
@@ -37,12 +37,12 @@ internal static class StandaloneCommandLine
         }
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            regular.Count(x => x == "--github-token-stdin") != 1 || feeds.Count == 0 ||
+            regular.Count(x => x == "--github-token-stdin") != 1 || (apply && feeds.Count == 0) || (!apply && feeds.Count != 0) ||
             regular.Contains("--github-gcm") || regular.Count(x => x == "--apply") > 1 ||
             regular.Count != 5 + (apply ? 1 : 0) + cert.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
-            return Fail("Specify --root, --first-port, --github-token-stdin and --nuget-credentials-stdin SOURCE; --github-gcm is forbidden for Standalone.");
+            return Fail("Specify --root, --first-port and --github-token-stdin; --nuget-credentials-stdin SOURCE is required only with --apply; --github-gcm is forbidden for Standalone.");
         var certificate = cert.Length == 0
             ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
             : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
@@ -60,8 +60,8 @@ internal static class StandaloneCommandLine
             var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
             if (!CommandLine.ValidSecret(token))
                 return Fail("A nonempty GitHub fine-grained PAT is required.");
-            using var nuget = CommandLine.ReadNuGetCredentials(feeds.ToArray(), input);
-            if (nuget is null)
+            using var nuget = apply ? CommandLine.ReadNuGetCredentials(feeds.ToArray(), input) : null;
+            if (apply && nuget is null)
                 return Fail("Missing or invalid explicit GitHub Packages credentials.");
             try
             {
