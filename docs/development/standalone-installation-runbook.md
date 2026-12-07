@@ -25,7 +25,7 @@ El mismo contrato se aplica a la instalación diferencial. No se usa `--github-g
 ## 3. Previsualizar antes de mutar
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin
+.\app-publisher.exe install landing v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100
 ```
 
 Verificar explícitamente el commit de la Composition, los participantes, los sitios/pools, los destinos y la clasificación de todos. La vista previa no escribe en IIS ni modifica los destinos de despliegue. La ejecución de scripts embebidos utiliza un espacio temporal privado que se elimina al terminar. Si hay `MissingIisSite`, `MissingDeploymentDirectory` o `FalseCoincidence`, **no proceder**. El preflight se repite antes de aprovisionar porque el estado de IIS puede cambiar entre inspección y ejecución.
@@ -35,7 +35,7 @@ Verificar explícitamente el commit de la Composition, los participantes, los si
 Cuando el operador tenga autorización y evidencias de que **todos** son candidatos limpios:
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin --nuget-credentials-stdin GitHub --apply
+.\app-publisher.exe install landing v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --apply
 ```
 
 El instalador abre un journal exclusivo bajo `ROOT\.publisher\attempts`, prepara artefactos a partir de los commits anclados, crea las carpetas y los objetos IIS detenidos y copia los resultados verificados.
@@ -64,7 +64,7 @@ Comprobar que el último evento del intento sea `Succeeded`, que cada manifiesto
 The same `install` entrypoint now supports a Composition that needs both **Conserve** and **Install**, with no prior profile/binding registration. For example, after a verified Standalone Landing installation:
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-token-stdin
+.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100
 ```
 
 Use the **same authorized deployment root, environment and initial port seed** as the existing installation. The preview verifies the original manifest and its successful Standalone journal, reads the actual isolated IIS port for each conserved owner, and reserves that port. It assigns a distinct available port to each new owner, so adding Account Management does not shift the four existing ports. Check the resulting per-resource `Conserve`/`Install` classifications and addresses, not merely the number of resources.
