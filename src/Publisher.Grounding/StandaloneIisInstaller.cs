@@ -39,6 +39,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         using var journal = StandalonePublicationJournal.Open(plan);
         var registry = createRegistry?.Invoke() ??
             new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager);
+        var committed = false;
         try
         {
             journal.Record("PreparationStarted");
@@ -130,10 +131,17 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             // without this terminal journal event must remain unrecognized.
             journal.Record("Succeeded");
             RequireVerifiedInstallation(plan, journal.Id);
+            committed = true;
+            FileVerifiedInstallationLedger.Append(plan.Root.Value,
+                plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
+                plan.Composition.Version.TargetObject.Value,
+                plan.Targets.Select(ToVerifiedEntry).ToArray());
             return journal.Id;
         }
         catch (Exception failure)
         {
+            if (committed)
+                throw new IOException("Installation completed and origin journal succeeded, but verified state ledger write failed. Reconcile the ledger explicitly; do not rerun the installation.", failure);
             var phase = journal.LastPhase;
             // Do not let a diagnostic write failure mask the original failure.
             if (failure is PreparationCommandFailedException preparationFailure)
@@ -156,6 +164,13 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             throw new IOException($"Standalone attempt {journal.Id:D} did not complete after {phase} ({category}). Inspect the durable journal and IIS/disk state; no automatic recovery or retry.");
         }
     }
+
+    // Storage projection. Installation authority remains the successful origin
+    // journal plus manifests and independent live IIS/health observation.
+    private static VerifiedInstallationEntry ToVerifiedEntry(StandaloneInstallationPlan.Target target) =>
+        new(target.SiteName, target.Owner.Source.Repository.Value, target.Owner.Tag.Value,
+            target.Owner.Source.Commit.Value, target.Destination.Value, target.Pool.Value,
+            new Uri(target.Address.Value).Port, new Uri(target.Address.Value).Scheme);
 
     private static T Require<T>(Fin<T> value) =>
         value.Match(Succ: x => x, Fail: error => throw new InvalidOperationException(error.ToString()));
