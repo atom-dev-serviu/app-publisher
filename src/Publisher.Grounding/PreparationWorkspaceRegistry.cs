@@ -40,6 +40,7 @@ public sealed class PreparationWorkspaceRegistry
     {
         if (!owned.TryGetValue(workspace.Id.Value, out var checkout) || checkout.Workspace.FullName != workspace.Directory.Value)
             throw new InvalidOperationException("Workspace is not owned by this preparation runtime.");
+        checkout.Lease.RequireMapping();
         return checkout;
     }
 
@@ -48,14 +49,14 @@ public sealed class PreparationWorkspaceRegistry
     internal void DeleteOwnedWorkspace(PreparationWorkspace workspace)
     {
         var checkout = RequireOwned(workspace);
-        OwnedWorkspace.Delete(checkout.Workspace);
+        checkout.Lease.Delete();
         owned.Remove(workspace.Id.Value);
     }
 
     // Explicit cleanup of only the workspaces created by this instance.
     public void DeleteOwnedWorkspaces()
     {
-        foreach (var checkout in owned.Values) OwnedWorkspace.Delete(checkout.Workspace);
+        foreach (var checkout in owned.Values) checkout.Lease.Delete();
         owned.Clear();
     }
 }

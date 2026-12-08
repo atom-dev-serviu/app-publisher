@@ -45,6 +45,7 @@ internal static class GitCommand
                 ("fetch.recurseSubmodules", "false"), ("submodule.recurse", "false"),
                 ("http.sslVerify", "true"), ("http.proxySSLVerify", "true")
             };
+            if (OperatingSystem.IsWindows()) settings.Add(("core.longpaths", "true"));
             // Local init/checkout/config/rev-parse commands never receive the PAT.
             if (token is not null && arguments[0] is "fetch" or "ls-remote")
             {
