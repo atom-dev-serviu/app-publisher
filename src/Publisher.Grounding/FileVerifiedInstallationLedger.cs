@@ -122,7 +122,20 @@ internal static class FileVerifiedInstallationLedger
         var folder = Path.Combine(deploymentRoot, ".publisher", "states");
         PrivateJournalDirectory.Ensure(folder, create: true);
         var id = Guid.NewGuid().ToString("N");
-        var at = DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'",
+        // Unique timestamps are also logical ordering keys. A rapid second
+        // append must not sort before its predecessor by random GUID.
+        var stamp = DateTimeOffset.UtcNow;
+        var preceding = Directory.EnumerateFiles(folder, "*.current-state.json")
+            .Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).LastOrDefault();
+        if (preceding is not null)
+        {
+            var previousStamp = DateTimeOffset.ParseExact(preceding[..16],
+                "yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal);
+            if (stamp <= previousStamp.AddSeconds(1))
+                stamp = previousStamp.AddSeconds(1);
+        }
+        var at = stamp.ToString("yyyyMMdd'T'HHmmss'Z'",
             System.Globalization.CultureInfo.InvariantCulture);
         var filename = at + "-" + id + ".current-state.json";
         var temp = Path.Combine(folder, "." + Guid.NewGuid().ToString("N") + ".tmp");
