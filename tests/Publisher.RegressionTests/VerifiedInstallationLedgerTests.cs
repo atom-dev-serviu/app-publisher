@@ -23,7 +23,10 @@ public sealed class VerifiedInstallationLedgerTests
         Assert.Equal(2, updated.Participants.Count);
         Assert.Equal(initial.Participants["landing"], updated.Participants["landing"]);
         Assert.NotEqual(initial.HeadId, updated.HeadId);
-        Assert.Equal(updated, FileVerifiedInstallationLedger.Read(root.Path));
+        var reloaded = FileVerifiedInstallationLedger.Read(root.Path);
+        Assert.Equal(updated.HeadId, reloaded.HeadId);
+        Assert.Equal(updated.HeadSha256, reloaded.HeadSha256);
+        Assert.Equal(updated.Participants.OrderBy(x => x.Key), reloaded.Participants.OrderBy(x => x.Key));
         Assert.Throws<InvalidDataException>(() => FileVerifiedInstallationLedger.Append(
             root.Path, "example/other", "v0.3", Commit, [Entry("landing", 45102)]));
     }
