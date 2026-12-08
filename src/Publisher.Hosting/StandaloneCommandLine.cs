@@ -15,27 +15,25 @@ internal static class StandaloneCommandLine
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
-        if (args.Length < 8 || args[0] != "install")
-            return Fail("Usage: install OWNER/REPO TAG ENV --root WINDOWS_PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
+        if (args.Length < 7 || args[0] != "install")
+            return Fail("Usage: install NAME TAG ENV --root WINDOWS_PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
         var options = args.Skip(4).ToArray();
         bool apply = options.Contains("--apply");
         var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
         var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
         var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
-        bool gcm = options.Contains("--github-gcm");
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            options.Count(x => x == "--github-gcm") > 1 ||
             options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (gcm ? 1 : 0) + (apply ? 1 : 0) + cert.Length ||
+            options.Length != 4 + (apply ? 1 : 0) + cert.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
-            return Fail("Specify exactly one --root and --first-port and optional --github-gcm or HTTPS certificate reference.");
+            return Fail("Specify --root and --first-port, with optional --apply and HTTPS certificate reference. Authentication is prompted automatically.");
         var certificate = cert.Length == 0
             ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
             : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
                 .Map(c => LanguageExt.Prelude.Some(c));
-        var parsed = from repository in RepositoryReference.Transform(new(args[1]))
+        var parsed = from repository in ResolveCompositionRepository(args[1])
                      from tag in PublicationTag.Transform(new(args[2]))
                      from environment in DeploymentEnvironment.Transform(new(args[3]))
                      from destination in WindowsInstallDirectory.Transform(new(root[0]))
@@ -44,23 +42,31 @@ internal static class StandaloneCommandLine
                      select (repository, tag, environment, destination, first, https);
         return parsed.Match(Succ: request =>
         {
+            // Credentials are entered via the console/stdin and never argv.
+            var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
+            if (!CommandLine.ValidSecret(token))
+                return Fail("A nonempty GitHub fine-grained PAT is required.");
+            using var nuget = apply
+                ? CommandLine.ReadNuGetCredentials(["GitHub"], input) : null;
+            if (apply && nuget is null)
+                return Fail("Missing or invalid explicit GitHub Packages credentials.");
             try
             {
                 var source = new SourceDiscoveryAlgebra(
-                    new GitTagReader(useGitCredentialManager: gcm).Read,
-                    new TaggedCompositionInspector(useGitCredentialManager: gcm).Inspect);
+                    new GitTagReader(token).Read,
+                    new TaggedCompositionInspector(token).Inspect);
                 var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
                 var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
                 if (apply)
                 {
-                    var installer = new StandaloneIisInstaller(gcm, settings =>
+                    var installer = new StandaloneIisInstaller(false, settings =>
                     {
                         output.WriteLine("IIS sites and application artifacts were provisioned. Configure owner-managed settings in a separate terminal/editor:");
                         foreach (var setting in settings) output.WriteLine("  " + setting);
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
-                    });
+                    }, token: token, nugetCredentials: nuget);
                     var execution = new StandaloneExecutionAlgebra(runtime, installer.Install, installer.InstallDifferential);
                     return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
@@ -96,5 +102,16 @@ internal static class StandaloneCommandLine
                     : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
             }
         }, Fail: e => Fail(e.ToString()));
+    }
+
+    // Internal deployment convention. NAME must be a bare, lowercase
+    // composition prefix, never an arbitrary owner/repository or remote URL.
+    internal static Fin<RepositoryReference> ResolveCompositionRepository(string name)
+    {
+        if (name.Length is < 1 or > 64 ||
+            !name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')
+            || name[0] == '-' || name[^1] == '-' || name.Contains("--", StringComparison.Ordinal))
+            return Fin.Fail<RepositoryReference>("Invalid internal Composition name.");
+        return RepositoryReference.Transform(new("atom-dev-serviu/" + name + "-composition"));
     }
 }

@@ -6,7 +6,7 @@ Estado: **PR #9 en evaluación**. Estas instrucciones describen una instalación
 
 Se requiere Windows x64 con consola elevada y una política de ejecución de PowerShell que permita ejecutar scripts locales propios, IIS con herramientas de administración, .NET SDK y runtime ASP.NET Core 10, y **AspNetCoreModuleV2 registrado en `system.webServer/globalModules`** (no solamente un DLL en disco). El Hosting Bundle debe estar instalado luego de IIS, o reparado. El volumen debe ser local y fijo; la ruta `--root` debe existir, no ser un enlace y no superponerse con otra aplicación de IIS. Las subcarpetas derivadas de cada participante **no deben existir**.
 
-La Composition debe tener sus tags y gitlinks consistentes. Para repositorios privados puede usarse `--github-gcm` con credenciales ya disponibles en Git Credential Manager; no pegar contraseñas o tokens en comandos ni en los archivos de diagnóstico.
+La Composition debe tener sus tags y gitlinks consistentes. Standalone utiliza exclusivamente credenciales explícitas y efímeras para GitHub y NuGet; no depende de Git Credential Manager ni de credenciales personales persistidas.
 
 Ejemplo de preparación de **una ruta nueva no utilizada**, bajo autorización del administrador:
 
@@ -16,20 +16,26 @@ New-Item -ItemType Directory -Path 'D:\Serviu\Publishing' -Force
 
 El ejemplo de ruta es ilustrativo y **no debe ejecutarse sin comprobar primero que pertenece al operador**.
 
-## 2. Previsualizar antes de mutar
+## 2. Credenciales GitHub y NuGet separadas
+
+Cada invocación de `install` requiere `--github-token-stdin` para leer los repositorios de la Composition. Solo la ejecución con `--apply` requiere `--nuget-credentials-stdin GitHub` para el usuario y PAT classic de GitHub Packages (`read:packages`); el preview no ejecuta restauración NuGet. El source `GitHub` es ilustrativo: sustituir por el identificador exacto en NuGet.Config. Ningún token se escribe en argv ni journal. En consola interactiva los secretos aparecen como asteriscos (sin revelar sus caracteres) y el usuario de GitHub se escribe visiblemente; con stdin redirigido no se imprime ninguno. Las credenciales de paquetes pasan temporalmente solo al proceso de restauración.
+
+El mismo contrato se aplica a la instalación diferencial. No se usa `--github-gcm` en Standalone. La inyección de NuGet mediante entorno del proceso hijo no constituye aislamiento frente al administrador del host; usar siempre PAT de alcance mínimo y vida limitada.
+
+## 3. Previsualizar antes de mutar
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-gcm
+.\app-publisher.exe install landing v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100
 ```
 
 Verificar explícitamente el commit de la Composition, los participantes, los sitios/pools, los destinos y la clasificación de todos. La vista previa no escribe en IIS ni modifica los destinos de despliegue. La ejecución de scripts embebidos utiliza un espacio temporal privado que se elimina al terminar. Si hay `MissingIisSite`, `MissingDeploymentDirectory` o `FalseCoincidence`, **no proceder**. El preflight se repite antes de aprovisionar porque el estado de IIS puede cambiar entre inspección y ejecución.
 
-## 3. Instalar exclusivamente sobre destinos nuevos
+## 4. Instalar exclusivamente sobre destinos nuevos
 
 Cuando el operador tenga autorización y evidencias de que **todos** son candidatos limpios:
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/landing-composition v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-gcm --apply
+.\app-publisher.exe install landing v1.0.0.0-preview.1 Staging --root 'D:\Serviu\Publishing' --first-port 45100 --apply
 ```
 
 El instalador abre un journal exclusivo bajo `ROOT\.publisher\attempts`, prepara artefactos a partir de los commits anclados, crea las carpetas y los objetos IIS detenidos y copia los resultados verificados.
@@ -40,7 +46,7 @@ Luego arranca pools y sitios, prueba HTTP(S) 200 en los health checks, verifica 
 
 Para HTTPS local puede suministrarse `--https-certificate-thumbprint=THUMBPRINT`, con un certificado de `LocalMachine\My` con clave privada y confianza para `localhost`. No existe un modo de despliegue externo por hostname en este corte.
 
-## 4. Verificar después de instalar
+## 5. Verificar después de instalar
 
 Repetir el comando **sin** `--apply`. Un destino exitosamente instalado debe quedar clasificado `ExistingInstallationCandidate`, no como nuevo. Revisar manualmente la evidencia del intento en:
 
@@ -58,7 +64,7 @@ Comprobar que el último evento del intento sea `Succeeded`, que cada manifiesto
 The same `install` entrypoint now supports a Composition that needs both **Conserve** and **Install**, with no prior profile/binding registration. For example, after a verified Standalone Landing installation:
 
 ```powershell
-.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100 --github-gcm
+.\app-publisher.exe install atom-dev-serviu/account-management-composition TAG Staging --root 'D:\Serviu\Publishing' --first-port 45100
 ```
 
 Use the **same authorized deployment root, environment and initial port seed** as the existing installation. The preview verifies the original manifest and its successful Standalone journal, reads the actual isolated IIS port for each conserved owner, and reserves that port. It assigns a distinct available port to each new owner, so adding Account Management does not shift the four existing ports. Check the resulting per-resource `Conserve`/`Install` classifications and addresses, not merely the number of resources.
@@ -69,7 +75,7 @@ Any `Block`, unknown/failed original attempt, changed participant tag or commit,
 
 **Do not use this command to repair an `InterventionRequired` initial attempt.** In particular, the earlier local failed initial attempt described in the standalone checkpoint must be reconciled manually; this path never deletes or adopts its remnants. Do not enable real SERVIU deployment merely because the synthetic Windows laboratory passes.
 
-## 5. Fallas y recuperación
+## 6. Fallas y recuperación
 
 Ante `InterventionRequired`, un journal sin `Succeeded`, un snapshot `.tmp` abandonado o cualquier coincidencia falsa:
 
@@ -81,7 +87,7 @@ Ante `InterventionRequired`, un journal sin `Succeeded`, un snapshot `.tmp` aban
 
 El journal está fuera de las carpetas servidas por IIS. Un directorio ocupado o con enlaces, un puerto en uso o un recurso IIS ajeno impide la instalación nueva.
 
-## 6. Criterios para autorizar Serviu
+## 7. Criterios para autorizar Serviu
 
 Exigir workflow verde para el commit elegido, revisión del ejecutable `win-x64` contra el hash/commit del artefacto de CI, autorización sobre el host real, certificados y rutas comprobados, plan de respaldo/recuperación, configuración efectiva por responsables y una prueba de instalación en entorno no productivo antes de producción.
 

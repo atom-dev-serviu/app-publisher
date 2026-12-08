@@ -12,9 +12,12 @@ namespace Publisher.Grounding;
 public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
-    Action<string>? syntheticIisDiagnostic = null)
+    Action<string>? syntheticIisDiagnostic = null,
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null)
 {
     private readonly bool differentialUseGcm = useGitCredentialManager;
+    private readonly string? differentialToken = token;
+    private readonly NuGetBuildCredentials? differentialNuGetCredentials = nugetCredentials;
     private readonly Func<IReadOnlyList<string>, bool> differentialConfigurationHandoff = confirmOwnerConfiguration;
     private readonly Func<PreparationWorkspaceRegistry>? differentialRegistryFactory = createRegistry;
     private readonly Action<string>? differentialIisDiagnostic = syntheticIisDiagnostic;
@@ -35,7 +38,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         RequireCleanCandidate(plan);
         using var journal = StandalonePublicationJournal.Open(plan);
         var registry = createRegistry?.Invoke() ??
-            new PreparationWorkspaceRegistry(useGitCredentialManager: useGitCredentialManager);
+            new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager);
         try
         {
             journal.Record("PreparationStarted");
@@ -44,7 +47,8 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             if (workspace.Composition != plan.Composition)
                 throw new IOException("Verified source differs from the accepted standalone plan.");
             journal.Record("PinnedSourceAcquired");
-            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
+                nugetCredentials: nugetCredentials);
             var prepared = new List<PreparedApplication>();
             foreach (var resource in plan.Composition.Topology.StartupOrder)
             {

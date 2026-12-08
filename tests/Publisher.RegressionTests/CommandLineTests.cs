@@ -99,6 +99,47 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public void Differential_prepare_rejects_missing_or_implicit_credentials_before_reading_input()
+    {
+        var cases = new[]
+        {
+            new[] { "--github-token-stdin" },
+            new[] { "--nuget-credentials-stdin", "GitHub" },
+            new[] { "--github-gcm", "--nuget-credentials-stdin", "GitHub" },
+            new[] { "--github-token-stdin", "--nuget-credentials-stdin", "GitHub", "--apply" },
+            new[] { "--github-token-stdin", "--nuget-credentials-stdin", "GitHub",
+                "--nuget-credentials-stdin", "github" }
+        };
+        foreach (var flags in cases)
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("synthetic-untouched-secret");
+            Assert.Equal(2, CommandLine.Run(
+                ["prepare-diff", "demo", "v0.1", "Staging", .. flags],
+                output, error, input: input));
+            Assert.Equal("synthetic-untouched-secret", input.ReadLine());
+            Assert.DoesNotContain("synthetic-untouched-secret", output.ToString() + error.ToString());
+        }
+    }
+
+    [Fact]
+    public void Differential_prepare_reads_repository_then_packages_without_echo()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("synthetic-repo-token\nfixture-user\ninvalid;package-token\nuntouched");
+        Assert.Equal(2, CommandLine.Run(
+            ["prepare-diff", "demo", "v0.1", "Staging",
+                "--github-token-stdin", "--nuget-credentials-stdin", "GitHub"],
+            output, error, input: input));
+        Assert.Contains("Missing or invalid explicit GitHub Packages credentials", error.ToString());
+        Assert.Equal("untouched", input.ReadLine());
+        Assert.DoesNotContain("synthetic-repo-token", output.ToString() + error.ToString());
+        Assert.DoesNotContain("invalid;package-token", output.ToString() + error.ToString());
+    }
+
+    [Fact]
     public void Unknown_command_fails_without_claiming_publication()
     {
         using var output = new StringWriter();

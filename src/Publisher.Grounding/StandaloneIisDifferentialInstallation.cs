@@ -36,7 +36,8 @@ public sealed partial class StandaloneIisInstaller
         RequireDifferentialCandidate(candidate);
         using var journal = StandalonePublicationJournal.Open(plan); // Exclusive root lock for the entire attempt.
         var registry = differentialRegistryFactory?.Invoke() ??
-            new PreparationWorkspaceRegistry(useGitCredentialManager: differentialUseGcm);
+            new PreparationWorkspaceRegistry(token: differentialToken,
+                useGitCredentialManager: differentialUseGcm);
         var newTargets = candidate.Selected.ToArray();
         var retained = candidate.Conserved.ToArray();
         try
@@ -52,7 +53,8 @@ public sealed partial class StandaloneIisInstaller
                 throw new IOException("Pinned checkout differs from the accepted standalone Composition.");
             journal.Record("PinnedSourceAcquired");
 
-            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+            var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
+                nugetCredentials: differentialNuGetCredentials);
             var prepared = new Dictionary<string, PreparedApplication>(StringComparer.OrdinalIgnoreCase);
             foreach (var target in newTargets)
             {

@@ -31,7 +31,7 @@ public static class CommandLine
         if (args.Length == 0 || (args.Length == 1 && args[0] is "--help" or "-h" or "help"))
         {
             output.WriteLine("App Publisher");
-            output.WriteLine("Usage: app-publisher [--help | init OWNER/REPO TAG --root PATH --first-port PORT [--github-gcm] [--apply] | install OWNER/REPO TAG ENV --root PATH --first-port PORT [--github-gcm] [--https-certificate-thumbprint=THUMBPRINT] [--apply] | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | publication diff list | publication diff status ATTEMPT_ID | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare-diff PROFILE TAG ENV [--github-token-stdin] | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
+            output.WriteLine("Usage: app-publisher [--help | init TAG --root PATH --first-port PORT [--apply] | install NAME TAG ENV --root PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply] | scope | profile create NAME OWNER/REPO ENV [ENV] | profile generate NAME OWNER/REPO TAG CONFIG [--github-token-stdin | --github-gcm] [--apply] | profile get NAME | profile list | profile bind NAME ENV RESOURCE SITE VIRTUAL_PATH BASE_ADDRESS PHYSICAL_PATH POOL | profile bindings NAME ENV | version resolve PROFILE TAG [--github-token-stdin | --github-gcm] | composition inspect DIRECTORY | composition inspect-tag PROFILE TAG [--github-token-stdin | --github-gcm] | host check PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | configuration generate PROFILE TAG ENV [--github-token-stdin | --github-gcm] | publication list | publication status ATTEMPT_ID | publication diff list | publication diff status ATTEMPT_ID | plan-diff PROFILE TAG ENV [--github-token-stdin] | prepare-diff PROFILE TAG ENV --github-token-stdin --nuget-credentials-stdin SOURCE | plan PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--absolve-iis-status] | prepare PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | stage PROFILE TAG ENV [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... [--absolve-iis-status] | publish PROFILE TAG ENV --apply [--absolve-iis-status] [--github-token-stdin | --github-gcm] [--nuget-credentials-stdin SOURCE]... | lab bootstrap NAME OWNER/REPO TAG NEW_ROOT FIRST_PORT [--https-certificate-thumbprint=THUMBPRINT] [--github-token-stdin | --github-gcm] [--apply]]");
             return 0;
         }
 
@@ -483,12 +483,15 @@ public static class CommandLine
         }
         if (args.Length >= 4 && args[0] == "prepare-diff")
         {
-            var flags = args.Skip(4).ToArray();
-            if (flags.Length > 1 || flags.Any(f => f != "--github-token-stdin"))
-                return Fail("Differential preparation accepts only --github-token-stdin; no --apply, IIS absolution or deployment.");
-            string? token = flags.Length == 1 ? ReadSecret(input) : null;
-            if (flags.Length == 1 && !ValidSecret(token))
-                return Fail("A nonempty GitHub token is required on stdin.");
+            if (!TryPreparationFlags(args.Skip(4).ToArray(), allowIisAbsolution: false, out var flags, out var feeds) ||
+                !flags.SequenceEqual(["--github-token-stdin"]) || feeds.Length == 0)
+                return Fail("Differential preparation requires --github-token-stdin and --nuget-credentials-stdin SOURCE; no --github-gcm, --apply, IIS absolution or deployment.");
+            string? token = ReadSecret(input);
+            if (!ValidSecret(token))
+                return Fail("A nonempty GitHub fine-grained PAT is required on stdin.");
+            using var nuget = ReadNuGetCredentials(feeds, input);
+            if (nuget is null)
+                return Fail("Missing or invalid explicit GitHub Packages credentials.");
             PreparationWorkspaceRegistry? registry = null;
             bool retained = false;
             try
@@ -503,7 +506,7 @@ public static class CommandLine
                 var planning = new DifferentialPlanningAlgebra(inspect, bindings, journal,
                     new IisEnvironmentInspector().Observe, new InstalledApplicationInspector().Observe);
                 registry = new PreparationWorkspaceRegistry(token);
-                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true);
+                var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true, nugetCredentials: nuget);
                 var preparation = new PreparationAlgebra(sources, registry.Acquire,
                     builder.Restore, builder.Build, builder.Publish);
                 var runtime = new DifferentialStagingAlgebra(planning, preparation, builder.ObserveArtifacts);
@@ -791,7 +794,7 @@ public static class CommandLine
         return true;
     }
 
-    private static NuGetBuildCredentials? ReadNuGetCredentials(string[] sources, TextReader? input)
+    internal static NuGetBuildCredentials? ReadNuGetCredentials(string[] sources, TextReader? input)
     {
         var credentials = new NuGetBuildCredentials();
         bool complete = false;
@@ -799,7 +802,7 @@ public static class CommandLine
         {
             foreach (var source in sources)
             {
-                var username = ReadSecret(input, $"NuGet {source} username (hidden): ");
+                var username = ReadVisibleValue(input, $"NuGet {source} username: ");
                 if (!NuGetBuildCredentials.ValidValue(username)) return null;
                 var password = ReadSecret(input, $"NuGet {source} password/token (hidden): ");
                 if (!credentials.TryAdd(source, username, password)) return null;
@@ -811,6 +814,13 @@ public static class CommandLine
         {
             if (!complete) credentials.Dispose();
         }
+    }
+
+    private static string? ReadVisibleValue(TextReader? input, string prompt)
+    {
+        if (input is not null || Console.IsInputRedirected) return (input ?? Console.In).ReadLine();
+        Console.Error.Write(prompt);
+        return Console.ReadLine();
     }
 
     private static bool ValidIisFlags(string[] flags) =>
@@ -830,12 +840,12 @@ public static class CommandLine
         return PlanLaboratoryProfile.Get(request).Run(new LaboratoryPlanningAlgebra(source));
     }
 
-    private static bool ValidSecret(string? value) =>
+    internal static bool ValidSecret(string? value) =>
         !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 
     // A caller may pipe the secret, or an operator may type it without terminal echo.
     // Never accept a credential as a literal command-line argument.
-    private static string? ReadSecret(TextReader? input, string prompt = "GitHub token (hidden): ")
+    internal static string? ReadSecret(TextReader? input, string prompt = "GitHub token (hidden): ")
     {
         if (input is not null || Console.IsInputRedirected) return (input ?? Console.In).ReadLine();
         Console.Error.Write(prompt);
@@ -849,9 +859,17 @@ public static class CommandLine
                 if (key.Key == ConsoleKey.Escape) return null;
                 if (key.Key == ConsoleKey.Backspace)
                 {
-                    if (characters.Count > 0) characters.RemoveAt(characters.Count - 1);
+                    if (characters.Count > 0)
+                    {
+                        characters.RemoveAt(characters.Count - 1);
+                        Console.Error.Write("\b \b");
+                    }
                 }
-                else if (!char.IsControl(key.KeyChar)) characters.Add(key.KeyChar);
+                else if (!char.IsControl(key.KeyChar))
+                {
+                    characters.Add(key.KeyChar);
+                    Console.Error.Write('*');
+                }
             }
         }
         finally

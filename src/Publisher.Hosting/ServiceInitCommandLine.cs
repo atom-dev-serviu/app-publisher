@@ -10,33 +10,39 @@ internal static class ServiceInitCommandLine
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
-        const string usage = "Usage: init OWNER/REPO TAG --root WINDOWS_PATH --first-port PORT [--github-gcm] [--apply].";
-        if (args.Length < 7 || args[0] != "init") return Fail(usage);
-        var options = args.Skip(3).ToArray();
+        const string usage = "Usage: init TAG --root WINDOWS_PATH --first-port PORT [--apply].";
+        if (args.Length < 6 || args[0] != "init") return Fail(usage);
+        var options = args.Skip(2).ToArray();
         var roots = options.Where((x, i) => i > 0 && options[i - 1] == "--root").ToArray();
         var ports = options.Where((x, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
-        var gcm = options.Contains("--github-gcm");
         var apply = options.Contains("--apply");
         if (roots.Length != 1 || ports.Length != 1 ||
             options.Count(x => x == "--root") != 1 ||
             options.Count(x => x == "--first-port") != 1 ||
-            options.Count(x => x == "--github-gcm") > 1 ||
             options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (gcm ? 1 : 0) + (apply ? 1 : 0) ||
+            options.Length != 4 + (apply ? 1 : 0) ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var firstPort))
             return Fail(usage);
-        var parsed = from repository in RepositoryReference.Transform(new(args[1]))
-                     from tag in PublicationTag.Transform(new(args[2]))
+        var parsed = from repository in RepositoryReference.Transform(
+                         new("atom-dev-serviu/api-gateway-security"))
+                     from tag in PublicationTag.Transform(new(args[1]))
                      from root in WindowsInstallDirectory.Transform(new(roots[0]))
                      from seed in LaboratoryPort.Transform(new(firstPort))
                      select (repository, tag, root, seed);
         return parsed.Match(Succ: requested =>
         {
+            var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
+            if (!CommandLine.ValidSecret(token))
+                return Fail("A nonempty GitHub fine-grained PAT is required.");
+            using var nuget = apply
+                ? CommandLine.ReadNuGetCredentials(["GitHub"], input) : null;
+            if (apply && nuget is null)
+                return Fail("Missing or invalid explicit GitHub Packages credentials.");
             string stage = "Git tag discovery";
             try
             {
-                var reader = new GitTagReader(useGitCredentialManager: gcm);
+                var reader = new GitTagReader(token);
                 var observed = reader.Read(requested.repository).Run();
                 stage = "tag resolution";
                 var version = ResolvedPublicationTag.Transform(new(
@@ -44,7 +50,7 @@ internal static class ServiceInitCommandLine
                     .Match(Succ: x => x, Fail: e =>
                         throw new InvalidOperationException(e.ToString()));
                 stage = "IIS target/port inspection";
-                var installer = new SingleServiceInitialization(gcm);
+                var installer = new SingleServiceInitialization(token: token, nugetCredentials: nuget);
                 var candidate = installer.Inspect(version, requested.root, requested.seed, phase => stage = phase);
                 output.WriteLine($"Verified single-service source: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
                 output.WriteLine($"{candidate.Name}\t{candidate.Destination}\t{candidate.Address}\tInstall");
@@ -70,7 +76,7 @@ internal static class ServiceInitCommandLine
                 // Avoid raw subprocess output or operator configuration in diagnostics.
                 return Fail(apply
                     ? "Service init did not complete (" + ex.GetType().Name + "). Inspect ROOT\\.publisher\\attempts and IIS before any retry."
-                    : DescribePreviewFailure(stage, ex, gcm));
+                    : DescribePreviewFailure(stage, ex, false));
             }
         }, Fail: e => Fail(e.ToString()));
     }
@@ -91,11 +97,11 @@ internal static class ServiceInitCommandLine
                     return "Service init preview failed at Git tag discovery: GitHub denied the credential. Verify repository access for this terminal.";
                 if (git.Message.Contains("No Git credentials available", StringComparison.Ordinal) ||
                     git.Message.Contains("GitHub requires authentication", StringComparison.Ordinal))
-                    return "Service init preview failed at Git tag discovery: authentication unavailable under Publisher's isolated Git configuration. For private repositories use --github-gcm.";
+                    return "Service init preview failed at Git tag discovery: explicit fine-grained PAT was rejected or unavailable.";
             }
             return "Service init preview failed at Git tag discovery (" + error.GetType().Name +
                 "). Publisher isolates Git credentials; interactive git ls-remote does not establish that this session can authenticate. " +
-                (useGcm ? "Check the cached Git Credential Manager identity." : "Try --github-gcm for private repositories.");
+                (useGcm ? "Check the cached Git Credential Manager identity." : "Check the supplied fine-grained PAT and repository permissions.");
         }
         if (stage == "tag resolution")
             return "Service init preview failed at tag resolution (" + error.GetType().Name +

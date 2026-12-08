@@ -65,7 +65,7 @@ jobs:
         run: |
           $app = 'artifacts/publisher/app-publisher.dll'
           $helpText = (& dotnet $app --help | Out-String)
-          if ($LASTEXITCODE -ne 0 -or ($helpText -notmatch 'install OWNER/REPO TAG ENV' -or $helpText -notmatch 'init OWNER/REPO TAG')) {
+          if ($LASTEXITCODE -ne 0 -or ($helpText -notmatch 'install NAME TAG ENV' -or $helpText -notmatch 'init TAG')) {
             throw 'Standalone CLI command is missing from the packaged help.'
           }
       - name: Publish self-contained Windows single-file executable
@@ -78,7 +78,7 @@ jobs:
           if ($files.Count -ne 1 -or $files[0].Name -ne 'app-publisher.exe') { throw 'Expected exactly one executable in the distribution.' }
           $exe = $files[0].FullName
           $helpText = (& $exe --help | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install OWNER/REPO TAG ENV') {
+          if ($LASTEXITCODE -ne 0 -or $helpText -notmatch 'install NAME TAG ENV') {
             throw 'Single-file Standalone CLI help smoke failed.'
           }
       - name: Prepare traceable Standalone preview package

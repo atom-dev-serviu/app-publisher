@@ -4,49 +4,87 @@ namespace Publisher.RegressionTests;
 
 public sealed class StandaloneCommandTests
 {
+    private static string[] Install(string name = "landing") =>
+        ["install", name, "v1.0.0.0-preview.1", "Staging",
+         "--root", @"D:\Serviu\Publishing", "--first-port", "45100"];
+
     [Theory]
-    [InlineData("Bogus", "--root", @"D:\Serviu\Publishing", "--first-port", "45100")]
-    [InlineData("Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "bad")]
-    public void Invalid_standalone_inputs_reject_without_writing(string environment,
-        string rootFlag, string root, string portFlag, string port)
+    [InlineData("atom-dev-serviu/landing-composition")]
+    [InlineData("landing-composition/")]
+    [InlineData("Landing")]
+    [InlineData("-landing")]
+    [InlineData("landing--test")]
+    [InlineData("landing_composition")]
+    [InlineData("")]
+    public void Invalid_composition_names_are_rejected_before_credentials(string name)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        var code = CommandLine.Run(["install", "example/composition", "v0.1",
-            environment, rootFlag, root, portFlag, port], output, error);
-        Assert.Equal(2, code);
-        Assert.Empty(output.ToString());
+        using var input = new StringReader("untouched-token");
+        Assert.Equal(2, CommandLine.Run(Install(name), output, error, input: input));
+        Assert.Equal("untouched-token", input.ReadLine());
     }
 
     [Fact]
-    public void Duplicate_apply_switch_is_rejected_before_source_access_or_writes()
+    public void Invalid_ambient_credential_flags_are_rejected_without_consuming_input()
+    {
+        foreach (var options in new[]
+        {
+            new[] { "--github-gcm" },
+            new[] { "--github-token-stdin" },
+            new[] { "--nuget-credentials-stdin", "GitHub" },
+            new[] { "--apply", "--apply" },
+            new[] { "--root", @"D:\Different" }
+        })
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var input = new StringReader("untouched-token");
+            Assert.Equal(2, CommandLine.Run([.. Install(), .. options], output, error, input: input));
+            Assert.Equal("untouched-token", input.ReadLine());
+        }
+    }
+
+    [Fact]
+    public void Invalid_port_rejects_without_fetching_sources()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        Assert.Equal(2, CommandLine.Run(["install", "example/composition", "v0.1",
-            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "45100",
-            "--apply", "--apply"], output, error));
-        Assert.Empty(output.ToString());
-        Assert.Contains("Specify exactly one", error.ToString());
+        using var input = new StringReader("untouched-token");
+        Assert.Equal(2, CommandLine.Run(["install", "landing", "v1.0.0.0-preview.1", "Staging",
+            "--root", @"D:\Serviu\Publishing", "--first-port", "invalid"], output, error, input: input));
+        Assert.Equal("untouched-token", input.ReadLine());
     }
 
     [Fact]
-    public void Malformed_apply_requires_no_live_source_or_iis_state()
+    public void Preview_prompts_only_repository_token()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        Assert.Equal(2, CommandLine.Run(["install", "example/composition", "v0.1",
-            "Staging", "--root", @"D:\Serviu\Publishing", "--first-port", "not-a-port",
-            "--apply"], output, error));
-        Assert.Empty(output.ToString());
+        using var input = new StringReader("\npackage-credential-untouched");
+        Assert.Equal(2, CommandLine.Run(Install(), output, error, input: input));
+        Assert.Contains("fine-grained PAT is required", error.ToString());
+        Assert.Equal("package-credential-untouched", input.ReadLine());
     }
 
     [Fact]
-    public void Standalone_help_exposes_profile_free_install_command()
+    public void Apply_requires_separate_repository_and_package_tokens()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        using var input = new StringReader("synthetic-repository-pat\nfixture-user\n");
+        Assert.Equal(2, CommandLine.Run([.. Install(), "--apply"], output, error, input: input));
+        Assert.Contains("Missing or invalid explicit GitHub Packages", error.ToString());
+        Assert.DoesNotContain("synthetic-repository-pat", error.ToString() + output.ToString());
+    }
+
+    [Fact]
+    public void Help_documents_the_internal_command_shape()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
         Assert.Equal(0, CommandLine.Run(["--help"], output, error));
-        Assert.Contains("install OWNER/REPO TAG ENV --root PATH", output.ToString());
+        Assert.Contains("install NAME TAG ENV --root PATH", output.ToString());
+        Assert.Contains("init TAG --root PATH", output.ToString());
     }
 }
