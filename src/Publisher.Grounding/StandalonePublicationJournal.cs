@@ -18,6 +18,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
 
     // A fixed, non-secret phase label for safe failure reporting.
     public string LastPhase => events.Count == 0 ? "not opened" : events[^1].Phase;
+    public bool ProvisioningRequested => events.Any(e => e.Phase == "ProvisioningStarted");
 
     private StandalonePublicationJournal(Guid id, FileStream gate, string path, StandaloneInstallationPlan plan)
     {
@@ -27,49 +28,62 @@ internal sealed class StandalonePublicationJournal : IDisposable
         Id = id;
     }
 
-    public static StandalonePublicationJournal Open(StandaloneInstallationPlan plan)
+    private static (FileStream Gate, string Directory) AcquireGate(string root, bool create)
     {
-        var root = plan.Root.Value;
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(root);
         var publisher = Path.Combine(root, ".publisher");
         var journal = Path.Combine(publisher, "attempts");
-        PrivateJournalDirectory.Ensure(publisher, create: true);
-        PrivateJournalDirectory.Ensure(journal, create: true);
+        PrivateJournalDirectory.Ensure(publisher, create);
+        PrivateJournalDirectory.Ensure(journal, create);
+        if (!Directory.Exists(journal))
+            throw new IOException("Standalone attempt directory is missing.");
         var gatePath = Path.Combine(journal, ".apply.lock");
         if (File.Exists(gatePath) && (File.GetAttributes(gatePath) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Linked publication admission lock is forbidden.");
-        FileStream? lockStream = null;
+        return (new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), journal);
+    }
+
+    private static string[] AttemptFiles(string journal)
+    {
+        var files = new List<string>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(journal))
+        {
+            var name = Path.GetFileName(entry);
+            if (name.Equals(".apply.lock", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!name.StartsWith("attempt-", StringComparison.Ordinal) ||
+                !name.EndsWith(".json", StringComparison.Ordinal) ||
+                name.Length != "attempt-".Length + 32 + ".json".Length ||
+                !name.AsSpan("attempt-".Length, 32).ToString().All(Uri.IsHexDigit) ||
+                !names.Add(name) || !File.Exists(entry) ||
+                (File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0 ||
+                new FileInfo(entry).Length > 1_048_576)
+                throw new IOException("Unexpected or incomplete standalone journal entry blocks admission.");
+            files.Add(entry);
+        }
+        return files.ToArray();
+    }
+
+    private static JsonDocument ReadRecord(string file) =>
+        JsonDocument.Parse(File.ReadAllBytes(file), new JsonDocumentOptions { MaxDepth = 24 });
+
+    public static StandalonePublicationJournal Open(StandaloneInstallationPlan plan)
+    {
+        var (gate, journal) = AcquireGate(plan.Root.Value, create: true);
+        FileStream? lockStream = gate;
         try
         {
-            lockStream = new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            // A leftover temp snapshot or unknown entry may indicate an
-            // interrupted/foreign write. Never silently ignore either.
-            foreach (var entry in Directory.EnumerateFileSystemEntries(journal))
+            foreach (var existing in AttemptFiles(journal))
             {
-                var name = Path.GetFileName(entry);
-                if (name.Equals(".apply.lock", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!name.StartsWith("attempt-", StringComparison.Ordinal) ||
-                    !name.EndsWith(".json", StringComparison.Ordinal) ||
-                    name.Length != "attempt-".Length + 32 + ".json".Length ||
-                    !name.AsSpan("attempt-".Length, 32).ToString().All(Uri.IsHexDigit) ||
-                    !File.Exists(entry))
-                    throw new IOException("Unexpected or incomplete standalone journal entry blocks new installation.");
-            }
-            foreach (var existing in Directory.EnumerateFiles(journal, "attempt-*.json"))
-            {
-                if ((File.GetAttributes(existing) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Linked attempt record is forbidden.");
-                using var record = JsonDocument.Parse(File.ReadAllBytes(existing), new JsonDocumentOptions
-                {
-                    MaxDepth = 24
-                });
+                using var record = ReadRecord(existing);
                 var state = record.RootElement;
                 if (!state.TryGetProperty("schemaVersion", out var schema) || schema.GetInt32() != 1 ||
                     !state.TryGetProperty("events", out var rawEvents) ||
-                    rawEvents.ValueKind != JsonValueKind.Array ||
-                    rawEvents.GetArrayLength() == 0 ||
-                    rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded")
-                    throw new IOException("An unresolved or unrecognized standalone publication attempt blocks new installation.");
+                    rawEvents.ValueKind != JsonValueKind.Array || rawEvents.GetArrayLength() == 0 ||
+                    (rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
+                     !StandaloneAttemptRecovery.HasValidClosure(state)))
+                    if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, existing, plan.Root.Value))
+                        throw new PublisherOperatorException($"Unresolved or unrecognized publication attempt {Path.GetFileName(existing)} blocks admission. Inspect its recorded phase and targets.");
             }
             var id = Guid.NewGuid();
             var result = new StandalonePublicationJournal(id, lockStream, Path.Combine(journal,
@@ -79,6 +93,84 @@ internal sealed class StandalonePublicationJournal : IDisposable
             return result;
         }
         finally { lockStream?.Dispose(); }
+    }
+
+    // The same root lock guards attempts, recovery and verified state writes.
+    // No provisioning, cleanup, configuration read or state transition is performed.
+    internal static Guid ReconcileBeforeProvisioning(StandaloneDifferentialCandidate accepted, Guid attemptId,
+        Func<StandaloneInstallationPlan, Publisher.Spaces.Evidence.StandaloneIisObservation> observe,
+        Action<StandaloneInstallationPlan.Target> verifyHealth)
+    {
+        if (attemptId == Guid.Empty || accepted.HasBlocks || !accepted.RequiresChanges)
+            throw new IOException("Reconciliation requires an explicit attempt and an unblocked candidate with new targets.");
+        var plan = accepted.Plan;
+        var (gate, journal) = AcquireGate(plan.Root.Value, create: false);
+        using (gate)
+        {
+            var path = AttemptFiles(journal).SingleOrDefault(file =>
+                Path.GetFileName(file).Equals("attempt-" + attemptId.ToString("N") + ".json",
+                    StringComparison.OrdinalIgnoreCase))
+                ?? throw new IOException("The specified standalone attempt is missing.");
+            using var record = ReadRecord(path);
+            var state = record.RootElement;
+            var started = StandaloneAttemptRecovery.RequireMatchingAttempt(state, plan, attemptId);
+            var selected = accepted.Selected.Select(t => t.SiteName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!started.IsSubsetOf(selected))
+                throw new IOException("A previously prepared target is no longer an empty creation candidate.");
+
+            Publisher.Spaces.Evidence.StandaloneIisObservation Reobserve()
+            {
+                var current = observe(plan);
+                if (!current.IsElevated || !current.IisAvailable)
+                    throw new IOException("Reconciliation requires elevated, local IIS observation.");
+                var checkedCandidate = StandaloneDifferentialCandidate.Transform(new(plan, current)).Match(
+                    Succ: value => value, Fail: _ => throw new IOException("Reconciliation requires complete IIS observation."));
+                if (checkedCandidate.HasBlocks || !checkedCandidate.Decisions.Select(x => (x.Target.SiteName, x.Operation.Value))
+                    .SequenceEqual(accepted.Decisions.Select(x => (x.Target.SiteName, x.Operation.Value))))
+                    throw new IOException("Installation state changed or is not safely attributable.");
+                foreach (var target in accepted.Selected)
+                {
+                    // Directory.Exists alone can hide an occupied regular file
+                    // or an inaccessible destination. Require actual absence.
+                    try
+                    {
+                        _ = File.GetAttributes(target.Destination.Value);
+                        throw new IOException("A new target path is already occupied.");
+                    }
+                    catch (FileNotFoundException) { }
+                    catch (DirectoryNotFoundException) { }
+                }
+                return current;
+            }
+            var before = Reobserve();
+            foreach (var target in accepted.Conserved) verifyHealth(target);
+            var after = Reobserve();
+            foreach (var target in accepted.Conserved)
+            {
+                var previous = before.Targets.Single(t => t.SiteName == target.SiteName);
+                var current = after.Targets.Single(t => t.SiteName == target.SiteName);
+                if (previous.InstalledVersion != current.InstalledVersion)
+                    throw new IOException("Conserved installation provenance changed during reconciliation.");
+            }
+            var temp = Path.Combine(journal, "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+                        StandaloneAttemptRecovery.WriteClosure(writer, state, accepted, after);
+                    stream.Flush(flushToDisk: true);
+                }
+                if (new FileInfo(temp).Length > 1_048_576)
+                    throw new IOException("Reconciled attempt exceeds the bounded journal format.");
+                using (var closed = ReadRecord(temp))
+                    if (!StandaloneAttemptRecovery.HasValidClosure(closed.RootElement))
+                        throw new IOException("Reconciled attempt did not produce valid closure evidence.");
+                File.Move(temp, path, overwrite: true);
+                return attemptId;
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
     }
 
     public void Record(string phase, string? target = null)
@@ -131,6 +223,44 @@ internal sealed class StandalonePublicationJournal : IDisposable
             }
             File.Move(temp, path, overwrite: true);
             events.Add(next);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    // A durable, strictly allowlisted diagnostic for failed preparation.
+    // Does not persist raw build output, arguments, environment or secrets.
+    public void RecordDiagnostic(PreparationCommandDiagnostic diagnostic)
+    {
+        var root = Path.Combine(plan.Root.Value, ".publisher", "diagnostics");
+        PrivateJournalDirectory.Ensure(root, create: true);
+        var file = Path.Combine(root, "diagnostic-" + Id.ToString("N") + ".json");
+        var temp = Path.Combine(root, "." + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+                {
+                    json.WriteStartObject();
+                    json.WriteNumber("schemaVersion", 1);
+                    json.WriteString("attempt", Id.ToString("N"));
+                    json.WriteString("phase", LastPhase);
+                    json.WriteString("participant", diagnostic.Participant);
+                    json.WriteString("project", diagnostic.Project);
+                    json.WriteString("command", diagnostic.Phase);
+                    if (diagnostic.ExitCode.HasValue) json.WriteNumber("exitCode", diagnostic.ExitCode.Value);
+                    else json.WriteNull("exitCode");
+                    json.WriteNumber("durationMilliseconds", diagnostic.DurationMilliseconds);
+                    json.WriteString("failure", diagnostic.Failure);
+                    json.WriteStartArray("codes");
+                    foreach (var code in diagnostic.Codes) json.WriteStringValue(code);
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                    json.Flush();
+                }
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, file);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

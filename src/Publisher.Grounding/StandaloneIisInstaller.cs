@@ -24,6 +24,10 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
 
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
+    public static IO<Guid> ReconcileBeforeProvisioning(StandaloneDifferentialCandidate candidate, Guid attemptId) =>
+        IO.lift(() => StandalonePublicationJournal.ReconcileBeforeProvisioning(candidate, attemptId,
+            plan => new StandaloneIisInspector().Observe(plan).Run(), VerifyHealth));
+
     private Guid InstallCore(StandaloneInstallationPlan plan)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
@@ -39,8 +43,12 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         using var journal = StandalonePublicationJournal.Open(plan);
         var registry = createRegistry?.Invoke() ??
             new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager);
+        var committed = false;
         try
         {
+            var currentState = FileVerifiedInstallationLedger.Read(plan.Root.Value);
+            if (plan.Targets.Any(t => currentState.Participants.ContainsKey(t.SiteName)))
+                throw new IOException("A new target is already present in the verified state ledger.");
             journal.Record("PreparationStarted");
             var workspaceEvidence = registry.Acquire(plan.Composition.Version).Run();
             var workspace = Require(PreparationWorkspace.Transform(new(plan.Composition.Version, workspaceEvidence)));
@@ -130,16 +138,30 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             // without this terminal journal event must remain unrecognized.
             journal.Record("Succeeded");
             RequireVerifiedInstallation(plan, journal.Id);
+            committed = true;
+            FileVerifiedInstallationLedger.Append(plan.Root.Value,
+                plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
+                plan.Composition.Version.TargetObject.Value,
+                plan.Targets.Select(ToVerifiedEntry).ToArray());
             return journal.Id;
         }
         catch (Exception failure)
         {
+            if (committed)
+                throw new IOException("Installation completed and origin journal succeeded, but verified state ledger write failed. Reconcile the ledger explicitly; do not rerun the installation.", failure);
             var phase = journal.LastPhase;
+            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
+            var diagnosticStatus = "";
+            // Do not let a diagnostic write failure mask the original failure.
+            if (failure is PreparationCommandFailedException preparationFailure)
+                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
+                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
             try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
             // Only our own fixed journal phase and the exception type are safe
             // to report. Raw IIS/build diagnostics can contain secret values.
             var category = failure switch
             {
+                PreparationCommandFailedException build => build.Diagnostic.Failure,
                 OperationCanceledException => "OwnerDeclined",
                 TimeoutException => "Timeout",
                 UnauthorizedAccessException => "AccessDenied",
@@ -148,9 +170,18 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 InvalidOperationException => "InvalidOperation",
                 _ => "UnexpectedFailure"
             };
-            throw new IOException($"Standalone attempt {journal.Id:D} did not complete after {phase} ({category}). Inspect the durable journal and IIS/disk state; no automatic recovery or retry.");
+            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
+                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
+                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
         }
     }
+
+    // Storage projection. Installation authority remains the successful origin
+    // journal plus manifests and independent live IIS/health observation.
+    private static VerifiedInstallationEntry ToVerifiedEntry(StandaloneInstallationPlan.Target target) =>
+        new(target.SiteName, target.Owner.Source.Repository.Value, target.Owner.Tag.Value,
+            target.Owner.Source.Commit.Value, target.Destination.Value, target.Pool.Value,
+            new Uri(target.Address.Value).Port, new Uri(target.Address.Value).Scheme);
 
     private static T Require<T>(Fin<T> value) =>
         value.Match(Succ: x => x, Fail: error => throw new InvalidOperationException(error.ToString()));

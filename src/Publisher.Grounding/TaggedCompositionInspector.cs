@@ -18,7 +18,10 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
         IReadOnlyDictionary<string, string> repositories) =>
         InspectCore(version, r => Path.GetFullPath(repositories[r.Value]), null, true, false);
 
-    internal sealed record OwnedCheckout(DirectoryInfo Workspace, string SourceDirectory, VerifiedCompositionObservation Observation, string? ConfigurationJson);
+    internal sealed record OwnedCheckout(SourceWorkspaceDrive Lease, string SourceDirectory, VerifiedCompositionObservation Observation, string? ConfigurationJson)
+    {
+        public DirectoryInfo Workspace => Lease.Directory;
+    }
 
     public IO<VerifiedConfigurationDeclaration> ReadConfigurationDeclaration(ResolvedPublicationTag version) =>
         IO.lift(() => ReadConfiguration(Acquire(version)));
@@ -32,7 +35,7 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
             return new VerifiedConfigurationDeclaration(checkout.Observation,
                 OperationalConfigurationFile.Parse(checkout.ConfigurationJson));
         }
-        finally { OwnedWorkspace.Delete(checkout.Workspace); }
+        finally { checkout.Lease.Delete(); }
     }
 
     internal OwnedCheckout Acquire(ResolvedPublicationTag version) =>
@@ -46,13 +49,14 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
     {
         var checkout = AcquireCore(version, remote, token, allowLocal, useGitCredentialManager);
         try { return checkout.Observation; }
-        finally { OwnedWorkspace.Delete(checkout.Workspace); }
+        finally { checkout.Lease.Delete(); }
     }
 
     private static OwnedCheckout AcquireCore(ResolvedPublicationTag version,
         Func<RepositoryReference, string> remote, string? token, bool allowLocal, bool useGitCredentialManager)
     {
-        var workspace = OwnedWorkspace.Create("app-publisher-source-");
+        var lease = SourceWorkspaceDrive.Create();
+        var workspace = lease.Directory;
         try
         {
             string Git(string dir, params string[] args) => GitCommand.Run(dir, token, allowLocal, useGitCredentialManager, args);
@@ -73,6 +77,7 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
             Git(root, "checkout", "--quiet", "--detach", rootCommit);
             if (Git(root, "rev-parse", "HEAD").Trim() != rootCommit) throw Invalid("Root checkout verification failed.");
 
+            RequireMaterialized(root, Git);
             var owner = version.Repository.Value.Split('/')[0];
             var links = ImmutableArray.CreateBuilder<GitlinkObservation>();
             var direct = new Dictionary<string, (RepositoryReference Repository, string Commit)>(StringComparer.Ordinal);
@@ -102,6 +107,7 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
                     Git(child, "checkout", "--quiet", "--detach", expected);
                     var actual = Git(child, "rev-parse", "HEAD").Trim();
                     if (actual != expected) throw Invalid("Gitlink checkout returned a different commit.");
+                    RequireMaterialized(child, Git);
                     links.Add(new GitlinkObservation(fullRelative, repository.Value, expected, actual, depth == 1));
                     if (depth == 1 && !direct.TryAdd(path, (repository, expected))) throw Invalid("Duplicate direct gitlink.");
                     CheckoutChildren(child, fullRelative, depth + 1);
@@ -139,11 +145,20 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
                     throw Invalid("Invalid versioned operational configuration contract.");
                 configuration = Git(root, "cat-file", "blob", metadata[2]);
             }
-            return new OwnedCheckout(workspace, root,
+            return new OwnedCheckout(lease, root,
                 new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable()),
                 configuration);
         }
-        catch { OwnedWorkspace.Delete(workspace); throw; }
+        catch { lease.Delete(); throw; }
+    }
+
+    internal static void RequireMaterialized(string directory, Func<string, string[], string> git)
+    {
+        // Ignore gitlinks here: each nested repository is independently checked
+        // immediately after checkout. Do not accept an incomplete working tree.
+        if (git(directory, ["ls-files", "--deleted", "-z"]).Length != 0 ||
+            git(directory, ["diff", "--name-only", "-z", "--ignore-submodules=all", "HEAD", "--"]).Length != 0)
+            throw Invalid("Pinned source checkout contains missing or modified tracked files. Check Windows path materialization.");
     }
 
     private sealed record Link(string Path, string Url, string Commit);

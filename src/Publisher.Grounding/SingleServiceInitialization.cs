@@ -55,7 +55,8 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             throw new ArgumentNullException(nameof(accepted));
         Revalidate(accepted);
         using var journal = SingleServiceAttemptJournal.Open(accepted);
-        var workspace = OwnedWorkspace.Create("app-publisher-single-service-");
+        var lease = SourceWorkspaceDrive.Create();
+        var workspace = lease.Directory;
         try
         {
             Revalidate(accepted);
@@ -134,7 +135,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             journal.Record("ManifestWriting");
             WriteServiceManifest(accepted, journal.Id);
             journal.Record("WorkspaceCleanupStarted");
-            OwnedWorkspace.Delete(workspace);
+            lease.Delete();
             journal.Record("WorkspaceCleanupVerified");
             journal.Record("Succeeded");
             return journal.Id;
@@ -149,7 +150,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         }
         finally
         {
-            if (Directory.Exists(workspace.FullName)) OwnedWorkspace.Delete(workspace);
+            if (Directory.Exists(workspace.FullName)) lease.Delete();
         }
     }
 

@@ -34,7 +34,10 @@ public sealed class StandaloneCommandTests
             new[] { "--github-token-stdin" },
             new[] { "--nuget-credentials-stdin", "GitHub" },
             new[] { "--apply", "--apply" },
-            new[] { "--root", @"D:\Different" }
+            new[] { "--root", @"D:\Different" },
+            new[] { "--reconcile-attempt=invalid" },
+            new[] { "--reconcile-attempt=00000000-0000-0000-0000-000000000000" },
+            new[] { "--reconcile-attempt=45e3d958-9343-41de-9a44-cee9b2be3af3", "--apply" }
         })
         {
             using var output = new StringWriter();
@@ -96,6 +99,7 @@ public sealed class StandaloneCommandTests
         using var error = new StringWriter();
         Assert.Equal(0, CommandLine.Run(["--help"], output, error));
         Assert.Contains("install NAME TAG ENV --root PATH", output.ToString());
+        Assert.Contains("--reconcile-attempt=GUID", output.ToString());
         Assert.Contains("init TAG --root PATH", output.ToString());
     }
 }

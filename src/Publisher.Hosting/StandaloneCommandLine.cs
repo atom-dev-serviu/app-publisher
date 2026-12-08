@@ -16,16 +16,22 @@ internal static class StandaloneCommandLine
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
         if (args.Length < 7 || args[0] != "install")
-            return Fail("Usage: install NAME TAG ENV --root WINDOWS_PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply].");
+            return Fail("Usage: install NAME TAG ENV --root WINDOWS_PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID].");
         var options = args.Skip(4).ToArray();
         bool apply = options.Contains("--apply");
+        var reconcile = options.Where(s => s.StartsWith("--reconcile-attempt=", StringComparison.Ordinal)).ToArray();
+        Guid attempt = Guid.Empty;
+        if (reconcile.Length > 1 || (reconcile.Length == 1 &&
+            (apply || !Guid.TryParse(reconcile[0]["--reconcile-attempt=".Length..], out attempt) ||
+             attempt == Guid.Empty)))
+            return Fail("Reconciliation requires one valid --reconcile-attempt=GUID, without --apply.");
         var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
         var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
         var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
         if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
             options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
             options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (apply ? 1 : 0) + cert.Length ||
+            options.Length != 4 + (apply ? 1 : 0) + cert.Length + reconcile.Length ||
             !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var port))
             return Fail("Specify --root and --first-port, with optional --apply and HTTPS certificate reference. Authentication is prompted automatically.");
@@ -54,6 +60,12 @@ internal static class StandaloneCommandLine
             // registry serviu_private. Restore must authenticate both source names.
             if (apply && !nuget!.TryAddAlias("GitHub", "serviu_private"))
                 return Fail("Could not prepare the private owner NuGet source alias.");
+            string? safeFailure = null;
+            IO<Guid> Capture(IO<Guid> operation) => IO.lift(() =>
+            {
+                try { return operation.Run(); }
+                catch (PublisherOperatorException ex) { safeFailure = ex.Message; throw; }
+            });
             try
             {
                 var source = new SourceDiscoveryAlgebra(
@@ -62,6 +74,18 @@ internal static class StandaloneCommandLine
                 var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
                 var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
+                if (reconcile.Length == 1)
+                {
+                    var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id)));
+                    return ReconcileStandaloneAttempt.Get(new(inspection, attempt)).Run(recovery).Match(
+                        Succ: result =>
+                        {
+                            output.WriteLine($"Attempt {result.AttemptId:D} closed without installation. No deployment state was created by recovery.");
+                            output.WriteLine("Run a fresh preview before a separate --apply. Existing installations and source workspaces were not modified.");
+                            return 0;
+                        },
+                        Fail: _ => Fail(safeFailure ?? "Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state."));
+                }
                 if (apply)
                 {
                     var installer = new StandaloneIisInstaller(false, settings =>
@@ -71,14 +95,14 @@ internal static class StandaloneCommandLine
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
                     }, token: token, nugetCredentials: nuget);
-                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install, installer.InstallDifferential);
+                    var execution = new StandaloneExecutionAlgebra(runtime, plan => Capture(installer.Install(plan)), candidate => Capture(installer.InstallDifferential(candidate)));
                     return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
                             output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
                             return 0;
                         },
-                        Fail: _ => Fail("Standalone installation did not complete. Do not retry automatically; inspect the durable journal under ROOT\\.publisher\\attempts and the current IIS state."));
+                        Fail: e => Fail(safeFailure ?? "Standalone installation did not complete. Inspect the current journal and IIS state."));
                 }
                 return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>
@@ -101,7 +125,9 @@ internal static class StandaloneCommandLine
             }
             catch (Exception)
             {
-                return Fail(apply
+                return Fail(reconcile.Length == 1
+                    ? "Standalone reconciliation failed. Do not retry apply until the attempt and IIS state are verified."
+                    : apply
                     ? "Standalone apply failed. Inspect the durable journal and IIS state before further action."
                     : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
             }
