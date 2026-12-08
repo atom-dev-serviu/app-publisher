@@ -74,6 +74,9 @@ public sealed partial class StandaloneWindowsIisTests
             var firstExecution = new StandaloneExecutionAlgebra(inspected, firstInstaller.Install);
             var original = Ok(ExecuteStandaloneInstallation.Get(new(initial)).Run(firstExecution));
             Assert.NotEqual(Guid.Empty, original.AttemptId);
+            var firstState = FileVerifiedInstallationLedger.Read(root);
+            Assert.Single(firstState.Participants);
+            Assert.Contains("z-old-service", firstState.Participants.Keys);
             var oldSite = "z-old-service";
             var oldDestination = Path.Combine(root, oldSite);
             var oldManifest = Path.Combine(oldDestination, "publisher.manifest.json");
@@ -105,6 +108,10 @@ public sealed partial class StandaloneWindowsIisTests
                 diffInstaller.Install, diffInstaller.InstallDifferential);
             var outcome = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
             Assert.NotEqual(Guid.Empty, outcome.AttemptId);
+            var secondState = FileVerifiedInstallationLedger.Read(root);
+            Assert.Equal(2, secondState.Participants.Count);
+            Assert.NotEqual(firstState.HeadId, secondState.HeadId);
+            Assert.Equal(firstState.Participants[oldSite], secondState.Participants[oldSite]);
             Assert.Equal(2, confirmation.Count);
             Assert.Single(confirmation[1]);
             Assert.Contains("a-new-service", confirmation[1][0]);
