@@ -18,6 +18,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
 
     // A fixed, non-secret phase label for safe failure reporting.
     public string LastPhase => events.Count == 0 ? "not opened" : events[^1].Phase;
+    public bool ProvisioningRequested => events.Any(e => e.Phase == "ProvisioningStarted");
 
     private StandalonePublicationJournal(Guid id, FileStream gate, string path, StandaloneInstallationPlan plan)
     {
@@ -81,7 +82,8 @@ internal sealed class StandalonePublicationJournal : IDisposable
                     rawEvents.ValueKind != JsonValueKind.Array || rawEvents.GetArrayLength() == 0 ||
                     (rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
                      !StandaloneAttemptRecovery.HasValidClosure(state)))
-                    throw new IOException("An unresolved or unrecognized standalone publication attempt blocks new installation.");
+                    if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, existing, plan.Root.Value))
+                        throw new PublisherOperatorException($"Unresolved or unrecognized publication attempt {Path.GetFileName(existing)} blocks admission. Inspect its recorded phase and targets.");
             }
             var id = Guid.NewGuid();
             var result = new StandalonePublicationJournal(id, lockStream, Path.Combine(journal,

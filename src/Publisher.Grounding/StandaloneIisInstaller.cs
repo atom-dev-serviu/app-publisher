@@ -150,10 +150,12 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
             if (committed)
                 throw new IOException("Installation completed and origin journal succeeded, but verified state ledger write failed. Reconcile the ledger explicitly; do not rerun the installation.", failure);
             var phase = journal.LastPhase;
+            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
+            var diagnosticStatus = "";
             // Do not let a diagnostic write failure mask the original failure.
             if (failure is PreparationCommandFailedException preparationFailure)
-                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); }
-                catch { /* keep the journal unresolved and fail closed */ }
+                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
+                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
             try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
             // Only our own fixed journal phase and the exception type are safe
             // to report. Raw IIS/build diagnostics can contain secret values.
@@ -168,7 +170,9 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 InvalidOperationException => "InvalidOperation",
                 _ => "UnexpectedFailure"
             };
-            throw new IOException($"Standalone attempt {journal.Id:D} did not complete after {phase} ({category}). Inspect the durable journal and IIS/disk state; no automatic recovery or retry.");
+            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
+                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
+                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
         }
     }
 

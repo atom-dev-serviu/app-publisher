@@ -11,6 +11,7 @@ internal sealed class SourceWorkspaceDrive
     private readonly string? drive;
     private bool released;
     public DirectoryInfo Directory { get; }
+    internal string PhysicalPath => physical.FullName;
 
     private SourceWorkspaceDrive(DirectoryInfo physical, string? drive)
     {

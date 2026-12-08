@@ -109,7 +109,8 @@ public sealed partial class StandaloneWindowsIisTests
                 interrupted.Record("ArtifactBuildStarted", "a-new-service");
                 interrupted.Record("InterventionRequired");
             }
-            Assert.Throws<IOException>(() => StandalonePublicationJournal.Open(preview.Plan));
+            using (var admitted = StandalonePublicationJournal.Open(preview.Plan))
+                Assert.NotEqual(interruptedId, admitted.Id);
             var recovery = new StandaloneReconciliationAlgebra(inspected,
                 StandaloneIisInstaller.ReconcileBeforeProvisioning);
             var closed = Ok(ReconcileStandaloneAttempt.Get(new(next, interruptedId)).Run(recovery));

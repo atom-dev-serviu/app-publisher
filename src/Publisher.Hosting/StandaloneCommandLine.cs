@@ -60,6 +60,12 @@ internal static class StandaloneCommandLine
             // registry serviu_private. Restore must authenticate both source names.
             if (apply && !nuget!.TryAddAlias("GitHub", "serviu_private"))
                 return Fail("Could not prepare the private owner NuGet source alias.");
+            string? safeFailure = null;
+            IO<Guid> Capture(IO<Guid> operation) => IO.lift(() =>
+            {
+                try { return operation.Run(); }
+                catch (PublisherOperatorException ex) { safeFailure = ex.Message; throw; }
+            });
             try
             {
                 var source = new SourceDiscoveryAlgebra(
@@ -70,7 +76,7 @@ internal static class StandaloneCommandLine
                     request.environment, request.destination, request.first, request.https);
                 if (reconcile.Length == 1)
                 {
-                    var recovery = new StandaloneReconciliationAlgebra(runtime, StandaloneIisInstaller.ReconcileBeforeProvisioning);
+                    var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id)));
                     return ReconcileStandaloneAttempt.Get(new(inspection, attempt)).Run(recovery).Match(
                         Succ: result =>
                         {
@@ -78,7 +84,7 @@ internal static class StandaloneCommandLine
                             output.WriteLine("Run a fresh preview before a separate --apply. Existing installations and source workspaces were not modified.");
                             return 0;
                         },
-                        Fail: _ => Fail("Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state. No installation or destructive cleanup is authorized."));
+                        Fail: _ => Fail(safeFailure ?? "Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state."));
                 }
                 if (apply)
                 {
@@ -89,14 +95,14 @@ internal static class StandaloneCommandLine
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
                     }, token: token, nugetCredentials: nuget);
-                    var execution = new StandaloneExecutionAlgebra(runtime, installer.Install, installer.InstallDifferential);
+                    var execution = new StandaloneExecutionAlgebra(runtime, plan => Capture(installer.Install(plan)), candidate => Capture(installer.InstallDifferential(candidate)));
                     return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
                             output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
                             return 0;
                         },
-                        Fail: _ => Fail("Standalone installation did not complete. Do not retry automatically; inspect the durable journal under ROOT\\.publisher\\attempts and the current IIS state."));
+                        Fail: e => Fail(safeFailure ?? "Standalone installation did not complete. Inspect the current journal and IIS state."));
                 }
                 return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>

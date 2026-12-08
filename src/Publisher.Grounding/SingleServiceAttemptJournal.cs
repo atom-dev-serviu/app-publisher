@@ -55,8 +55,10 @@ internal sealed class SingleServiceAttemptJournal : IDisposable
                     !state.TryGetProperty("events", out var events) ||
                     events.ValueKind != JsonValueKind.Array ||
                     events.GetArrayLength() == 0 ||
-                    events[events.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded")
-                    throw new IOException("Unresolved prior publication attempt blocks service init.");
+                    (events[events.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
+                     !StandaloneAttemptRecovery.HasValidClosure(state)))
+                    if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, entry, plan.Root.Value))
+                        throw new PublisherOperatorException($"Unresolved prior publication attempt {Path.GetFileName(entry)} blocks service init.");
             }
             var id = Guid.NewGuid();
             var journal = new SingleServiceAttemptJournal(gate,

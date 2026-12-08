@@ -180,10 +180,12 @@ public sealed partial class StandaloneIisInstaller
             if (committed)
                 throw new IOException("Differential installation and origin journal succeeded, but verified state ledger write failed. Explicit ledger reconciliation is required; do not rerun the installation.", failure);
             var phase = journal.LastPhase;
+            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
+            var diagnosticStatus = "";
             // Do not let a diagnostic write failure mask the original failure.
             if (failure is PreparationCommandFailedException preparationFailure)
-                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); }
-                catch { /* keep the journal unresolved and fail closed */ }
+                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
+                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
             try { journal.Record("InterventionRequired"); } catch { /* stop; journal uncertainty remains */ }
             var category = failure switch
             {
@@ -196,7 +198,9 @@ public sealed partial class StandaloneIisInstaller
                 InvalidOperationException => "InvalidOperation",
                 _ => "UnexpectedFailure"
             };
-            throw new IOException($"Standalone differential attempt {journal.Id:D} did not complete after {phase} ({category}). Reconcile journal, IIS and disk manually. No automatic recovery, reuse or restart.");
+            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
+                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
+                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
         }
     }
 
