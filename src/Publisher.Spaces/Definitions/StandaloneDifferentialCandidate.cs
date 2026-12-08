@@ -65,17 +65,44 @@ public sealed record StandaloneDifferentialCandidate : DiscreteSpace<StandaloneD
                 var observed = input.Observation.Targets.Single(t =>
                     t.SiteName.Equals(target.SiteName, StringComparison.OrdinalIgnoreCase));
                 if (!observed.SiteExists && !observed.DirectoryExists)
-                    return new Decision(target,
-                        !observed.PoolNameConflict && observed.PortAvailable && !observed.Linked
-                            ? DifferentialOperationKind.Install : DifferentialOperationKind.Block,
-                        "New target requires an unoccupied dedicated IIS site, pool, path and loopback port.");
+                {
+                    var missing = new List<string>();
+                    if (observed.PoolNameConflict) missing.Add("dedicated IIS pool name is occupied");
+                    if (!observed.PortAvailable) missing.Add("loopback port is unavailable");
+                    if (observed.Linked) missing.Add("linked deployment path is forbidden");
+                    return missing.Count == 0
+                        ? new Decision(target, DifferentialOperationKind.Install,
+                            "New isolated IIS site, pool, path and loopback port are available.")
+                        : new Decision(target, DifferentialOperationKind.Block,
+                            string.Join("; ", missing) + ".");
+                }
                 if (observed.SiteExists && observed.DirectoryExists &&
                     ValidDedicatedSite(target, observed, requireBinding: true) &&
                     HasMatchingProvenance(target, observed))
                     return new Decision(target, DifferentialOperationKind.Conserve,
                         "Same pinned participant and verified successful origin journal; preserve installed files, IIS binding and running worker.");
+                var reasons = new List<string>();
+                if (!observed.SiteExists) reasons.Add("IIS site is missing");
+                if (!observed.DirectoryExists) reasons.Add("installation directory is missing");
+                if (observed.Linked) reasons.Add("linked deployment path is forbidden");
+                if (!observed.DedicatedPool) reasons.Add("IIS pool is not dedicated");
+                if (!observed.NoForeignApplications) reasons.Add("foreign IIS application or virtual directory exists");
+                if (!observed.BindingMatches) reasons.Add("IIS binding differs from requested scheme, port or certificate");
+                if (observed.IisPhysicalPath?.Equals(target.Destination.Value, StringComparison.OrdinalIgnoreCase) != true)
+                    reasons.Add("IIS physical directory differs");
+                if (!string.Equals(observed.IisPool, target.Pool.Value, StringComparison.OrdinalIgnoreCase))
+                    reasons.Add("IIS pool identity differs");
+                if (!observed.PoolConfigurationMatches) reasons.Add("IIS pool configuration differs");
+                if (!observed.SiteAutoStart || !observed.PoolAutoStart)
+                    reasons.Add("IIS auto-start state is not verified");
+                if (!observed.SiteStarted || !observed.PoolStarted)
+                    reasons.Add("IIS site or pool is not running");
+                if (!HasMatchingProvenance(target, observed))
+                    reasons.Add(observed.ManifestError is not null
+                        ? "installation manifest or origin journal is unverified"
+                        : "installed participant version, commit or provenance differs");
                 return new Decision(target, DifferentialOperationKind.Block,
-                    "Existing installation or partial target does not match authorized standalone identity, pinned commit, IIS state or verified origin journal.");
+                    reasons.Count == 0 ? "Unrecognized installation state." : string.Join("; ", reasons) + ".");
             }).ToArray()));
     }
 
