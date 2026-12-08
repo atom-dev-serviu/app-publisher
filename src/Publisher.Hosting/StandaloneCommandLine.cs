@@ -50,6 +50,10 @@ internal static class StandaloneCommandLine
                 ? CommandLine.ReadNuGetCredentials(["GitHub"], input) : null;
             if (apply && nuget is null)
                 return Fail("Missing or invalid explicit GitHub Packages credentials.");
+            // Composition roots use GitHub; existing owner projects call the same
+            // registry serviu_private. Restore must authenticate both source names.
+            if (apply && !nuget!.TryAddAlias("GitHub", "serviu_private"))
+                return Fail("Could not prepare the private owner NuGet source alias.");
             try
             {
                 var source = new SourceDiscoveryAlgebra(
