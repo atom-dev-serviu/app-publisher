@@ -135,5 +135,43 @@ internal sealed class StandalonePublicationJournal : IDisposable
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    // A durable, strictly allowlisted diagnostic for failed preparation.
+    // Does not persist raw build output, arguments, environment or secrets.
+    public void RecordDiagnostic(PreparationCommandDiagnostic diagnostic)
+    {
+        var root = Path.Combine(plan.Root.Value, ".publisher", "diagnostics");
+        PrivateJournalDirectory.Ensure(root, create: true);
+        var file = Path.Combine(root, "diagnostic-" + Id.ToString("N") + ".json");
+        var temp = Path.Combine(root, "." + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+                {
+                    json.WriteStartObject();
+                    json.WriteNumber("schemaVersion", 1);
+                    json.WriteString("attempt", Id.ToString("N"));
+                    json.WriteString("phase", LastPhase);
+                    json.WriteString("participant", diagnostic.Participant);
+                    json.WriteString("project", diagnostic.Project);
+                    json.WriteString("command", diagnostic.Phase);
+                    if (diagnostic.ExitCode.HasValue) json.WriteNumber("exitCode", diagnostic.ExitCode.Value);
+                    else json.WriteNull("exitCode");
+                    json.WriteNumber("durationMilliseconds", diagnostic.DurationMilliseconds);
+                    json.WriteString("failure", diagnostic.Failure);
+                    json.WriteStartArray("codes");
+                    foreach (var code in diagnostic.Codes) json.WriteStringValue(code);
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                    json.Flush();
+                }
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, file);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
     public void Dispose() => gate.Dispose();
 }
