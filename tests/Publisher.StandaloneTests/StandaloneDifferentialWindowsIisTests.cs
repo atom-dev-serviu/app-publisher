@@ -98,6 +98,35 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(firstPort.Value, new Uri(Assert.Single(preview.Conserved).Address.Value).Port);
             Assert.Equal(firstPort.Value + 1, new Uri(Assert.Single(preview.Selected).Address.Value).Port);
 
+            // Simulate the legacy build-failure journal without creating a target.
+            Guid interruptedId;
+            using (var interrupted = StandalonePublicationJournal.Open(preview.Plan))
+            {
+                interruptedId = interrupted.Id;
+                interrupted.Record("PreparationStarted");
+                interrupted.Record("PinnedSourceAcquired");
+                interrupted.Record("ArtifactRestoreStarted", "a-new-service");
+                interrupted.Record("ArtifactBuildStarted", "a-new-service");
+                interrupted.Record("InterventionRequired");
+            }
+            Assert.Throws<IOException>(() => StandalonePublicationJournal.Open(preview.Plan));
+            var recovery = new StandaloneReconciliationAlgebra(inspected,
+                StandaloneIisInstaller.ReconcileBeforeProvisioning);
+            var closed = Ok(ReconcileStandaloneAttempt.Get(new(next, interruptedId)).Run(recovery));
+            Assert.Equal(interruptedId, closed.AttemptId);
+            Assert.Equal(firstState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
+            Assert.False(Directory.Exists(Path.Combine(root, "a-new-service")));
+            Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
+            using (var recovered = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, ".publisher", "attempts",
+                "attempt-" + interruptedId.ToString("N") + ".json"))))
+            {
+                var history = recovered.RootElement.GetProperty("events");
+                Assert.Equal("InterventionRequired", history[history.GetArrayLength() - 2].GetProperty("phase").GetString());
+                Assert.Equal("ClosedWithoutInstallation", history[history.GetArrayLength() - 1].GetProperty("phase").GetString());
+                Assert.True(StandaloneAttemptRecovery.HasValidClosure(recovered.RootElement));
+            }
+            Assert.True(ReconcileStandaloneAttempt.Get(new(next, interruptedId)).Run(recovery).IsFail);
+
             var diffInstaller = new StandaloneIisInstaller(false, files =>
             {
                 confirmation.Add(files.ToArray());

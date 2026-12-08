@@ -24,6 +24,10 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
 
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
+    public static IO<Guid> ReconcileBeforeProvisioning(StandaloneDifferentialCandidate candidate, Guid attemptId) =>
+        IO.lift(() => StandalonePublicationJournal.ReconcileBeforeProvisioning(candidate, attemptId,
+            plan => new StandaloneIisInspector().Observe(plan).Run(), VerifyHealth));
+
     private Guid InstallCore(StandaloneInstallationPlan plan)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
@@ -42,6 +46,9 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         var committed = false;
         try
         {
+            var currentState = FileVerifiedInstallationLedger.Read(plan.Root.Value);
+            if (plan.Targets.Any(t => currentState.Participants.ContainsKey(t.SiteName)))
+                throw new IOException("A new target is already present in the verified state ledger.");
             journal.Record("PreparationStarted");
             var workspaceEvidence = registry.Acquire(plan.Composition.Version).Run();
             var workspace = Require(PreparationWorkspace.Transform(new(plan.Composition.Version, workspaceEvidence)));

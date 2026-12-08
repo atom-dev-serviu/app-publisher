@@ -63,6 +63,9 @@ public sealed partial class StandaloneIisInstaller
                 recorded != ToVerifiedEntry(target)))
                 throw new IOException("Current verified state ledger does not cover conserved IIS installations.");
 
+            if (newTargets.Any(t => ledger.Participants.ContainsKey(t.SiteName)))
+                throw new IOException("A new target is already present in the verified state ledger.");
+
             journal.Record("PreparationStarted");
             var observedWorkspace = registry.Acquire(plan.Composition.Version).Run();
             var workspace = Require(PreparationWorkspace.Transform(new(plan.Composition.Version, observedWorkspace)));
