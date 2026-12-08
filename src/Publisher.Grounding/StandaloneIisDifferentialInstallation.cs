@@ -153,9 +153,14 @@ public sealed partial class StandaloneIisInstaller
         catch (Exception failure)
         {
             var phase = journal.LastPhase;
+            // Do not let a diagnostic write failure mask the original failure.
+            if (failure is PreparationCommandFailedException preparationFailure)
+                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); }
+                catch { /* keep the journal unresolved and fail closed */ }
             try { journal.Record("InterventionRequired"); } catch { /* stop; journal uncertainty remains */ }
             var category = failure switch
             {
+                PreparationCommandFailedException build => build.Diagnostic.Failure,
                 OperationCanceledException => "OwnerDeclined",
                 TimeoutException => "Timeout",
                 UnauthorizedAccessException => "AccessDenied",
