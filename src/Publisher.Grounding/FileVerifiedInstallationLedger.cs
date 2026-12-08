@@ -119,7 +119,9 @@ internal static class FileVerifiedInstallationLedger
             throw new InvalidDataException("Installation transition overlaps an existing verified participant.");
         if (baseline && old.HeadId is not null)
             throw new InvalidDataException("A baseline may only establish an empty ledger.");
-        var folder = Path.Combine(deploymentRoot, ".publisher", "states");
+        var publisher = Path.Combine(deploymentRoot, ".publisher");
+        PrivateJournalDirectory.Ensure(publisher, create: true);
+        var folder = Path.Combine(publisher, "states");
         PrivateJournalDirectory.Ensure(folder, create: true);
         var id = Guid.NewGuid().ToString("N");
         // Unique timestamps are also logical ordering keys. A rapid second
