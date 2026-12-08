@@ -135,11 +135,16 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         catch (Exception failure)
         {
             var phase = journal.LastPhase;
+            // Do not let a diagnostic write failure mask the original failure.
+            if (failure is PreparationCommandFailedException preparationFailure)
+                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); }
+                catch { /* keep the journal unresolved and fail closed */ }
             try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
             // Only our own fixed journal phase and the exception type are safe
             // to report. Raw IIS/build diagnostics can contain secret values.
             var category = failure switch
             {
+                PreparationCommandFailedException build => build.Diagnostic.Failure,
                 OperationCanceledException => "OwnerDeclined",
                 TimeoutException => "Timeout",
                 UnauthorizedAccessException => "AccessDenied",
