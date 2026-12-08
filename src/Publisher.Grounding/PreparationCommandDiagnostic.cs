@@ -15,7 +15,7 @@ internal sealed class SafeBuildOutputCodes
         @"\b(?:NU[0-9]{4}|CS[0-9]{4}|MSB[0-9]{4}|TS[0-9]{4}|NETSDK[0-9]{4})\b",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex NpmFailure = new(
-        @"\bnpm\s+(?:ERR!|error)\b",
+        @"\bnpm\s+(?:ERR!|error\b)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private readonly HashSet<string> codes = new(StringComparer.Ordinal);
     private string tail = "";
