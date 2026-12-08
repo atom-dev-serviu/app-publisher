@@ -40,11 +40,28 @@ public sealed partial class StandaloneIisInstaller
                 useGitCredentialManager: differentialUseGcm);
         var newTargets = candidate.Selected.ToArray();
         var retained = candidate.Conserved.ToArray();
+        var committed = false;
         try
         {
             RequireDifferentialCandidate(candidate);
             var originals = ObserveConservedFiles(retained, plan.Environment);
             VerifyConserved(candidate, originals);
+            // A legacy successful journal can establish a baseline without
+            // touching the four existing IIS services. Never treat the
+            // persisted state as a substitute for the observations above.
+            var ledger = FileVerifiedInstallationLedger.Read(plan.Root.Value);
+            if (ledger.HeadId is null)
+            {
+                FileVerifiedInstallationLedger.Append(plan.Root.Value,
+                    plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
+                    plan.Composition.Version.TargetObject.Value,
+                    retained.Select(ToVerifiedEntry).ToArray(), baseline: true);
+                journal.Record("ExistingBaselineVerified");
+            }
+            else if (retained.Any(target =>
+                !ledger.Participants.TryGetValue(target.SiteName, out var recorded) ||
+                recorded != ToVerifiedEntry(target)))
+                throw new IOException("Current verified state ledger does not cover conserved IIS installations.");
 
             journal.Record("PreparationStarted");
             var observedWorkspace = registry.Acquire(plan.Composition.Version).Run();
@@ -148,10 +165,17 @@ public sealed partial class StandaloneIisInstaller
             if (!resulting.AllConserved)
                 throw new IOException("Final selected manifests or formerly conserved installations are not verified.");
             foreach (var target in plan.Targets) VerifyHealth(target);
+            committed = true;
+            FileVerifiedInstallationLedger.Append(plan.Root.Value,
+                plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
+                plan.Composition.Version.TargetObject.Value,
+                newTargets.Select(ToVerifiedEntry).ToArray());
             return journal.Id;
         }
         catch (Exception failure)
         {
+            if (committed)
+                throw new IOException("Differential installation and origin journal succeeded, but verified state ledger write failed. Explicit ledger reconciliation is required; do not rerun the installation.", failure);
             var phase = journal.LastPhase;
             // Do not let a diagnostic write failure mask the original failure.
             if (failure is PreparationCommandFailedException preparationFailure)
