@@ -79,6 +79,17 @@ public sealed class StandaloneCommandTests
     }
 
     [Fact]
+    public void One_ephemeral_packages_token_covers_composition_and_owner_source_names()
+    {
+        using var credentials = new Publisher.Grounding.NuGetBuildCredentials();
+        Assert.True(credentials.TryAdd("GitHub", "example-user", "synthetic-package-token"));
+        Assert.True(credentials.TryAddAlias("GitHub", "serviu_private"));
+        Assert.False(credentials.TryAddAlias("GitHub", "serviu_private"));
+        Assert.False(credentials.TryAddAlias("missing", "another"));
+        Assert.False(credentials.TryAddAlias("GitHub", "unsafe name"));
+    }
+
+    [Fact]
     public void Help_documents_the_internal_command_shape()
     {
         using var output = new StringWriter();

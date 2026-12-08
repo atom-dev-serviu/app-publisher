@@ -24,6 +24,16 @@ public sealed class NuGetBuildCredentials : IDisposable
             $"Username={username};Password={password};ValidAuthenticationTypes=Basic");
     }
 
+    // Reuse one explicitly supplied token for an equivalent, owner-declared feed name.
+    // The alias is process-bound and discarded with this credential holder.
+    public bool TryAddAlias(string existingSource, string alias)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!ValidSource(existingSource) || !ValidSource(alias)) return false;
+        return values.TryGetValue("NuGetPackageSourceCredentials_" + existingSource, out var value) &&
+            values.TryAdd("NuGetPackageSourceCredentials_" + alias, value);
+    }
+
     internal void Configure(ProcessStartInfo start, string operation)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
