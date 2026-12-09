@@ -5,8 +5,8 @@ namespace Publisher.Grounding;
 
 // Target-root-owned append-only-in-meaning attempt snapshots. Every phase is
 // durably flushed and replaced before the corresponding external effect.
-// A prior non-successful attempt blocks new admission until manually resolved;
-// this implementation deliberately has no destructive recovery command.
+// Admission depends on recorded effect scope and current target observation.
+// Unknown effects remain unresolved; no destructive recovery is authorized.
 internal sealed class StandalonePublicationJournal : IDisposable
 {
     private readonly FileStream gate;
@@ -30,7 +30,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
         Id = id;
     }
 
-    private static (FileStream Gate, string Directory) AcquireGate(string root, bool create)
+    internal static (FileStream Gate, string Directory) AcquireGate(string root, bool create)
     {
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(root);
         var publisher = Path.Combine(root, ".publisher");
@@ -42,7 +42,14 @@ internal sealed class StandalonePublicationJournal : IDisposable
         var gatePath = Path.Combine(journal, ".apply.lock");
         if (File.Exists(gatePath) && (File.GetAttributes(gatePath) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Linked publication admission lock is forbidden.");
-        return (new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), journal);
+        try
+        {
+            return (new FileStream(gatePath, create ? FileMode.OpenOrCreate : FileMode.Open, FileAccess.ReadWrite, FileShare.None), journal);
+        }
+        catch (IOException e) when (OperatingSystem.IsWindows() && (e.HResult & 0xffff) is 32 or 33)
+        {
+            throw new PublisherOperatorException("Another Publisher operation holds the installation-root lock. No concurrent apply or reconciliation is allowed.", "APP03");
+        }
     }
 
     // A successful no-op verifies the target under the same exclusive lock,
@@ -52,12 +59,12 @@ internal sealed class StandalonePublicationJournal : IDisposable
         var (gate, journal) = AcquireGate(plan.Root.Value, create: false);
         using (gate)
         {
-            RequireAdmission(plan.Root.Value, journal);
+            RequireAdmission(plan.Root.Value, journal, StandaloneAdmission.Scope(plan));
             verify();
         }
     }
 
-    private static string[] AttemptFiles(string journal)
+    internal static string[] AttemptFiles(string journal)
     {
         var files = new List<string>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -78,22 +85,30 @@ internal sealed class StandalonePublicationJournal : IDisposable
         return files.ToArray();
     }
 
-    private static JsonDocument ReadRecord(string file) =>
+    internal static JsonDocument ReadRecord(string file) =>
         JsonDocument.Parse(File.ReadAllBytes(file), new JsonDocumentOptions { MaxDepth = 24 });
 
-    private static void RequireAdmission(string root, string journal)
+    internal static void RequireAdmission(string root, string journal, IReadOnlyList<StandaloneResourceScope> requested)
     {
         foreach (var existing in AttemptFiles(journal))
         {
-            using var record = ReadRecord(existing);
-            var state = record.RootElement;
-            if (!state.TryGetProperty("schemaVersion", out var schema) || schema.GetInt32() != 1 ||
-                !state.TryGetProperty("events", out var rawEvents) ||
-                rawEvents.ValueKind != JsonValueKind.Array || rawEvents.GetArrayLength() == 0 ||
-                (rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
-                 !StandaloneAttemptRecovery.HasValidClosure(state)))
-                if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, existing, root))
-                    throw new PublisherOperatorException($"Unresolved or unrecognized publication attempt {Path.GetFileName(existing)} blocks admission. Inspect its recorded phase and targets.");
+            try
+            {
+                using var record = ReadRecord(existing);
+                var state = record.RootElement;
+                _ = StandaloneAdmission.RequireEnvelope(state, existing, root);
+                var events = state.GetProperty("events");
+                if (events.ValueKind != JsonValueKind.Array || events.GetArrayLength() == 0)
+                    throw new InvalidDataException("Empty attempt history.");
+                if (events[events.GetArrayLength() - 1].GetProperty("phase").GetString() == "Succeeded" ||
+                    StandaloneAttemptRecovery.HasValidClosure(state) ||
+                    StandaloneAdmission.IsRecognizedPreparationOnly(state, existing, root) ||
+                    StandaloneAdmission.IsDisjointBeforeHandoff(state, existing, root, requested))
+                    continue;
+            }
+            catch (Exception e) when (StandaloneAdmission.InvalidEvidence(e))
+            { /* Unknown scope is not evidence of independence. */ }
+            throw new PublisherOperatorException($"Attempt {Path.GetFileName(existing)} blocks admission: unresolved or unrecognized effects may overlap requested sites, pools, paths or ports, or may have reached configuration/startup. Inspect its history; do not delete it.", "APP04");
         }
     }
 
@@ -103,7 +118,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
         FileStream? lockStream = gate;
         try
         {
-            RequireAdmission(plan.Root.Value, journal);
+            RequireAdmission(plan.Root.Value, journal, StandaloneAdmission.Scope(plan));
             var id = Guid.NewGuid();
             var result = new StandalonePublicationJournal(id, lockStream, Path.Combine(journal,
                 "attempt-" + id.ToString("N") + ".json"), plan);
@@ -222,6 +237,8 @@ internal sealed class StandalonePublicationJournal : IDisposable
                         writer.WriteString("version", targetEntry.Owner.Tag.Value);
                         writer.WriteString("commit", targetEntry.Owner.Source.Commit.Value);
                         writer.WriteString("directory", targetEntry.Destination.Value);
+                        writer.WriteString("pool", targetEntry.Pool.Value);
+                        writer.WriteNumber("port", new Uri(targetEntry.Address.Value).Port);
                         writer.WriteEndObject();
                     }
                     writer.WriteEndArray();
