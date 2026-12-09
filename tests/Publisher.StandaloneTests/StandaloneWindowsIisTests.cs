@@ -169,7 +169,11 @@ public sealed partial class StandaloneWindowsIisTests
             finally { File.Delete(orphan); }
             var unresolved = Path.Combine(attemptsRoot, "attempt-" + Guid.NewGuid().ToString("N") + ".json");
             File.WriteAllText(unresolved, "{\"schemaVersion\":1,\"events\":[{\"phase\":\"ProvisioningStarted\"}]}");
-            try { Assert.Throws<IOException>(() => StandalonePublicationJournal.Open(plan)); }
+            try
+            {
+                var failure = Assert.Throws<PublisherOperatorException>(() => StandalonePublicationJournal.Open(plan));
+                Assert.Equal("APP04", failure.Code);
+            }
             finally { File.Delete(unresolved); }
             Assert.True(File.Exists(journal));
         }

@@ -177,30 +177,9 @@ public sealed partial class StandaloneIisInstaller
         }
         catch (Exception failure)
         {
-            if (committed)
-                throw new IOException("Differential installation and origin journal succeeded, but verified state ledger write failed. Explicit ledger reconciliation is required; do not rerun the installation.", failure);
-            var phase = journal.LastPhase;
-            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
-            var diagnosticStatus = "";
-            // Do not let a diagnostic write failure mask the original failure.
-            if (failure is PreparationCommandFailedException preparationFailure)
-                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
-                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
-            try { journal.Record("InterventionRequired"); } catch { /* stop; journal uncertainty remains */ }
-            var category = failure switch
-            {
-                PreparationCommandFailedException build => build.Diagnostic.Failure,
-                OperationCanceledException => "OwnerDeclined",
-                TimeoutException => "Timeout",
-                UnauthorizedAccessException => "AccessDenied",
-                IOException => "IOFailure",
-                InvalidDataException => "InvalidData",
-                InvalidOperationException => "InvalidOperation",
-                _ => "UnexpectedFailure"
-            };
-            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
-                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
-                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
+            throw StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
+                journal.ProvisioningRequested, committed, journal.JournalPath,
+                journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
         }
     }
 

@@ -147,32 +147,9 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         }
         catch (Exception failure)
         {
-            if (committed)
-                throw new IOException("Installation completed and origin journal succeeded, but verified state ledger write failed. Reconcile the ledger explicitly; do not rerun the installation.", failure);
-            var phase = journal.LastPhase;
-            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
-            var diagnosticStatus = "";
-            // Do not let a diagnostic write failure mask the original failure.
-            if (failure is PreparationCommandFailedException preparationFailure)
-                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
-                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
-            try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
-            // Only our own fixed journal phase and the exception type are safe
-            // to report. Raw IIS/build diagnostics can contain secret values.
-            var category = failure switch
-            {
-                PreparationCommandFailedException build => build.Diagnostic.Failure,
-                OperationCanceledException => "OwnerDeclined",
-                TimeoutException => "Timeout",
-                UnauthorizedAccessException => "AccessDenied",
-                IOException => "IOFailure",
-                InvalidDataException => "InvalidData",
-                InvalidOperationException => "InvalidOperation",
-                _ => "UnexpectedFailure"
-            };
-            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
-                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
-                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
+            throw StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
+                journal.ProvisioningRequested, committed, journal.JournalPath,
+                journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
         }
     }
 
@@ -303,6 +280,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         using var handler = LoopbackIisInstallation.CreateHealthHandler(target.HealthAddress);
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
         var watch = Stopwatch.StartNew();
+        HttpStatusCode? lastStatus = null;
         while (watch.Elapsed < TimeSpan.FromSeconds(75))
         {
             try
@@ -312,13 +290,17 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
                 using var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
                     .GetAwaiter().GetResult();
-                if (response.StatusCode == HttpStatusCode.OK) return;
+                lastStatus = response.StatusCode;
+                if (lastStatus == HttpStatusCode.OK) return;
             }
             catch (HttpRequestException) { }
             catch (TaskCanceledException) { }
             Thread.Sleep(500);
         }
-        throw new IOException("A Hosting application did not pass HTTP 200 health verification.");
+        throw new PublisherOperatorException($"Health verification failed for {target.SiteName}; endpoint: {target.HealthAddress}; " +
+            (lastStatus is null ? "no HTTP response was obtained" : $"last observed HTTP status: {(int)lastStatus.Value}") +
+            $"; elapsed {watch.ElapsedMilliseconds} ms; expected HTTP 200.",
+            lastStatus is null ? "APP22" : "APP21", OperatorFailureDisposition.FailedWithoutProvisioning);
     }
 
     private static void WriteInstalledManifest(StandaloneInstallationPlan plan,

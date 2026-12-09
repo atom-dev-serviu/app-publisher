@@ -60,23 +60,38 @@ internal static class StandaloneCommandLine
             // registry serviu_private. Restore must authenticate both source names.
             if (apply && !nuget!.TryAddAlias("GitHub", "serviu_private"))
                 return Fail("Could not prepare the private owner NuGet source alias.");
-            string? safeFailure = null;
-            IO<Guid> Capture(IO<Guid> operation) => IO.lift(() =>
+            PublisherOperatorException? safeFailure = null;
+            string stage = "source/plan validation";
+            IO<T> Capture<T>(IO<T> operation, string at, bool effectsPossible = false) => IO.lift(() =>
             {
+                stage = at;
                 try { return operation.Run(); }
-                catch (PublisherOperatorException ex) { safeFailure = ex.Message; throw; }
+                catch (Exception ex)
+                {
+                    safeFailure = FindOperatorFailure(ex) ?? new PublisherOperatorException(
+                        $"{at} failed ({ex.GetType().Name}). " +
+                        (effectsPossible ? "Inspect IIS and the current journal before retry." : "No Publisher deployment effects were requested by this stage."),
+                        "ExecutionFailed", effectsPossible ? OperatorFailureDisposition.EffectsUncertain :
+                            OperatorFailureDisposition.FailedWithoutProvisioning);
+                    throw;
+                }
             });
+            int OperationalFailure(string fallback, bool effectsPossible = false) =>
+                OperatorFailurePresentation.Write(error, safeFailure ?? new PublisherOperatorException(
+                    fallback, "ExecutionFailed", effectsPossible ? OperatorFailureDisposition.EffectsUncertain :
+                        OperatorFailureDisposition.Rejected));
             try
             {
                 var source = new SourceDiscoveryAlgebra(
-                    new GitTagReader(token).Read,
-                    new TaggedCompositionInspector(token).Inspect);
-                var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
+                    repo => Capture(new GitTagReader(token).Read(repo), "Git tag discovery: " + repo.Value),
+                    version => Capture(new TaggedCompositionInspector(token).Inspect(version), "Pinned source inspection: " + version.Repository.Value));
+                var runtime = new StandaloneInspectionAlgebra(source,
+                    plan => Capture(new StandaloneIisInspector().Observe(plan), "IIS observation"));
                 var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
                 if (reconcile.Length == 1)
                 {
-                    var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id)));
+                    var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id), "Attempt reconciliation"));
                     return ReconcileStandaloneAttempt.Get(new(inspection, attempt)).Run(recovery).Match(
                         Succ: result =>
                         {
@@ -84,7 +99,7 @@ internal static class StandaloneCommandLine
                             output.WriteLine("Run a fresh preview before a separate --apply. Existing installations and source workspaces were not modified.");
                             return 0;
                         },
-                        Fail: _ => Fail(safeFailure ?? "Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state."));
+                        Fail: _ => OperationalFailure("Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state."));
                 }
                 if (apply)
                 {
@@ -95,14 +110,16 @@ internal static class StandaloneCommandLine
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
                     }, token: token, nugetCredentials: nuget);
-                    var execution = new StandaloneExecutionAlgebra(runtime, plan => Capture(installer.Install(plan)), candidate => Capture(installer.InstallDifferential(candidate)));
+                    var execution = new StandaloneExecutionAlgebra(runtime,
+                        plan => Capture(installer.Install(plan), "Initial installation", true),
+                        candidate => Capture(installer.InstallDifferential(candidate), "Differential installation", true));
                     return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
                             output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
                             return 0;
                         },
-                        Fail: e => Fail(safeFailure ?? "Standalone installation did not complete. Inspect the current journal and IIS state."));
+                        Fail: _ => OperationalFailure($"Standalone installation rejected during {stage}; run preview for target conditions."));
                 }
                 return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>
@@ -119,19 +136,25 @@ internal static class StandaloneCommandLine
                             return 0;
                         }
                         return candidate.HasBlocks
-                            ? Fail("One or more Standalone resources have unverified origin, incorrect bindings or conflicting targets. No install is authorized.")
+                            ? OperatorFailurePresentation.Write(error, new PublisherOperatorException(
+                                "Preview completed with blocked resources; see the conditions above. No install is authorized.", "APP02"))
                             : 0;
-                    }, Fail: e => Fail("Standalone differential inspection failed: " + e));
+                    }, Fail: _ => OperationalFailure($"Standalone inspection rejected during {stage}; verify the requested tag, composition and target conditions."));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return Fail(reconcile.Length == 1
-                    ? "Standalone reconciliation failed. Do not retry apply until the attempt and IIS state are verified."
-                    : apply
-                    ? "Standalone apply failed. Inspect the durable journal and IIS state before further action."
-                    : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
+                safeFailure ??= FindOperatorFailure(ex);
+                return OperationalFailure($"Unexpected failure during {stage} ({ex.GetType().Name}). Inspect current evidence before retry.",
+                    apply && stage.Contains("installation", StringComparison.OrdinalIgnoreCase));
             }
         }, Fail: e => Fail(e.ToString()));
+    }
+
+    private static PublisherOperatorException? FindOperatorFailure(Exception failure)
+    {
+        for (Exception? current = failure; current is not null; current = current.InnerException)
+            if (current is PublisherOperatorException curated) return curated;
+        return null;
     }
 
     // Internal deployment convention. NAME must be a bare, lowercase

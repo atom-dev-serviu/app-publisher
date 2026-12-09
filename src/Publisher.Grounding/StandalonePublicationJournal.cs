@@ -19,6 +19,8 @@ internal sealed class StandalonePublicationJournal : IDisposable
     // A fixed, non-secret phase label for safe failure reporting.
     public string LastPhase => events.Count == 0 ? "not opened" : events[^1].Phase;
     public bool ProvisioningRequested => events.Any(e => e.Phase == "ProvisioningStarted");
+    public string? LastTarget => events.Count == 0 ? null : events[^1].Target;
+    public string JournalPath => path;
 
     private StandalonePublicationJournal(Guid id, FileStream gate, string path, StandaloneInstallationPlan plan)
     {
@@ -229,11 +231,14 @@ internal sealed class StandalonePublicationJournal : IDisposable
 
     // A durable, strictly allowlisted diagnostic for failed preparation.
     // Does not persist raw build output, arguments, environment or secrets.
-    public void RecordDiagnostic(PreparationCommandDiagnostic diagnostic)
+    public string RecordDiagnostic(PreparationCommandDiagnostic diagnostic) =>
+        WriteDiagnostic(plan.Root.Value, Id, LastPhase, diagnostic);
+
+    internal static string WriteDiagnostic(string deploymentRoot, Guid attempt, string phase, PreparationCommandDiagnostic diagnostic)
     {
-        var root = Path.Combine(plan.Root.Value, ".publisher", "diagnostics");
+        var root = Path.Combine(deploymentRoot, ".publisher", "diagnostics");
         PrivateJournalDirectory.Ensure(root, create: true);
-        var file = Path.Combine(root, "diagnostic-" + Id.ToString("N") + ".json");
+        var file = Path.Combine(root, "diagnostic-" + attempt.ToString("N") + ".json");
         var temp = Path.Combine(root, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -243,8 +248,8 @@ internal sealed class StandalonePublicationJournal : IDisposable
                 {
                     json.WriteStartObject();
                     json.WriteNumber("schemaVersion", 1);
-                    json.WriteString("attempt", Id.ToString("N"));
-                    json.WriteString("phase", LastPhase);
+                    json.WriteString("attempt", attempt.ToString("N"));
+                    json.WriteString("phase", phase);
                     json.WriteString("participant", diagnostic.Participant);
                     json.WriteString("project", diagnostic.Project);
                     json.WriteString("command", diagnostic.Phase);
@@ -255,12 +260,27 @@ internal sealed class StandalonePublicationJournal : IDisposable
                     json.WriteStartArray("codes");
                     foreach (var code in diagnostic.Codes) json.WriteStringValue(code);
                     json.WriteEndArray();
+                    json.WriteStartArray("details");
+                    foreach (var detail in diagnostic.Details ?? [])
+                    {
+                        json.WriteStartObject();
+                        json.WriteString("code", detail.Code);
+                        if (detail.File is not null) json.WriteString("file", detail.File);
+                        if (detail.Line.HasValue) json.WriteNumber("line", detail.Line.Value);
+                        if (detail.Column.HasValue) json.WriteNumber("column", detail.Column.Value);
+                        json.WriteString("description", detail.Description);
+                        json.WriteEndObject();
+                    }
+                    json.WriteEndArray();
+                    if (diagnostic.PhysicalWorkspace is not null)
+                        json.WriteString("physicalWorkspace", diagnostic.PhysicalWorkspace);
                     json.WriteEndObject();
                     json.Flush();
                 }
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temp, file);
+            return file;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
