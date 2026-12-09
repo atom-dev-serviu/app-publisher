@@ -81,7 +81,7 @@ internal static class FileVerifiedInstallationLedger
             foreach (var change in changes.EnumerateArray())
             {
                 var operation = change.GetProperty("operation").GetString();
-                if (operation is not ("Install" or "Baseline"))
+                if (operation is not ("Install" or "Baseline" or "Reconciled"))
                     throw new InvalidDataException("Unsupported installation transition.");
                 var entry = new VerifiedInstallationEntry(
                     change.GetProperty("site").GetString()!,
@@ -107,7 +107,7 @@ internal static class FileVerifiedInstallationLedger
     // does not grant itself authority to claim that verification occurred.
     public static VerifiedInstallationSnapshot Append(string deploymentRoot,
         string composition, string tag, string commit,
-        IReadOnlyList<VerifiedInstallationEntry> delta, bool baseline = false)
+        IReadOnlyList<VerifiedInstallationEntry> delta, bool baseline = false, bool reconciled = false)
     {
         if (delta.Count is 0 or > 256 || string.IsNullOrWhiteSpace(composition) ||
             string.IsNullOrWhiteSpace(tag) || commit.Length != 40)
@@ -117,6 +117,8 @@ internal static class FileVerifiedInstallationLedger
         if (delta.GroupBy(x => x.Site, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() != 1) ||
             delta.Any(x => old.Participants.ContainsKey(x.Site)))
             throw new InvalidDataException("Installation transition overlaps an existing verified participant.");
+        if (baseline && reconciled)
+            throw new ArgumentException("Baseline and reconciliation are distinct state transitions.");
         if (baseline && old.HeadId is not null)
             throw new InvalidDataException("A baseline may only establish an empty ledger.");
         var publisher = Path.Combine(deploymentRoot, ".publisher");
@@ -169,7 +171,7 @@ internal static class FileVerifiedInstallationLedger
                     foreach (var entry in delta.OrderBy(e => e.Site, StringComparer.OrdinalIgnoreCase))
                     {
                         json.WriteStartObject();
-                        json.WriteString("operation", baseline ? "Baseline" : "Install");
+                        json.WriteString("operation", reconciled ? "Reconciled" : baseline ? "Baseline" : "Install");
                         json.WriteString("site", entry.Site);
                         json.WriteString("repository", entry.Repository);
                         json.WriteString("version", entry.Version);
@@ -190,6 +192,36 @@ internal static class FileVerifiedInstallationLedger
             return Read(deploymentRoot);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    // Caller holds the root lock and has just verified each supplied target
+    // against live IIS, its successful origin journal and pinned source.
+    // Record current evidence, never reconstruct fictional past installations.
+    internal static int ReconcileMissing(string root, string composition, string tag, string commit,
+        IReadOnlyList<VerifiedInstallationEntry> verified)
+    {
+        var ledger = Read(root);
+        if (verified.Count is 0 or > 256 ||
+            verified.Select(x => x.Site).Distinct(StringComparer.OrdinalIgnoreCase).Count() != verified.Count)
+            throw new InvalidDataException("Reconciliation requires unique verified participants.");
+        foreach (var entry in verified)
+        {
+            Validate(entry);
+            if (ledger.Participants.TryGetValue(entry.Site, out var recorded) && recorded != entry)
+                throw new PublisherOperatorException($"Ledger entry for {entry.Site} contradicts the current verified target. No records were changed.", "LED02");
+        }
+        var missing = verified.Where(e => !ledger.Participants.ContainsKey(e.Site)).ToArray();
+        // Do not introduce a contradictory resource assignment even when the
+        // conflicting historical participant is outside the requested composition.
+        foreach (var entry in missing)
+            if (ledger.Participants.Values.Concat(missing.Where(x => x.Site != entry.Site)).Any(old =>
+                old.Port == entry.Port ||
+                old.Pool.Equals(entry.Pool, StringComparison.OrdinalIgnoreCase) ||
+                VerifiedArtifactMaterializer.Overlaps(old.Directory, entry.Directory)))
+                throw new PublisherOperatorException($"Missing ledger entry for {entry.Site} conflicts with another recorded or verified resource. No records were changed.", "LED02");
+        if (missing.Length == 0) return 0;
+        Append(root, composition, tag, commit, missing, reconciled: true);
+        return missing.Length;
     }
 
     private static void Validate(VerifiedInstallationEntry entry)

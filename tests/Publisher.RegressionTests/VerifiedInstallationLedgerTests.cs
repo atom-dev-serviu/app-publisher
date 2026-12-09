@@ -61,6 +61,32 @@ public sealed class VerifiedInstallationLedgerTests
         Assert.Throws<InvalidDataException>(() => FileVerifiedInstallationLedger.Read(root.Path));
     }
 
+    [Fact]
+    public void Reconciliation_appends_only_missing_observed_entries_and_is_idempotent()
+    {
+        using var root = new TestDirectory();
+        var old = Entry("landing", 45100);
+        var added = Entry("endorsment", 45101);
+        FileVerifiedInstallationLedger.Append(root.Path, "example/landing", "v0.1", Commit, [old]);
+        var first = Directory.GetFiles(System.IO.Path.Combine(root.Path, ".publisher", "states")).Single();
+        var original = File.ReadAllBytes(first);
+        Assert.Equal(1, FileVerifiedInstallationLedger.ReconcileMissing(root.Path,
+            "example/endorsment", "v0.2", Commit, [old, added]));
+        var current = FileVerifiedInstallationLedger.Read(root.Path);
+        Assert.Equal(2, current.Participants.Count);
+        Assert.Equal(original, File.ReadAllBytes(first));
+        Assert.Equal(0, FileVerifiedInstallationLedger.ReconcileMissing(root.Path,
+            "example/endorsment", "v0.2", Commit, [old, added]));
+        Assert.Equal(current.HeadId, FileVerifiedInstallationLedger.Read(root.Path).HeadId);
+        Assert.Equal("LED02", Assert.Throws<PublisherOperatorException>(() =>
+            FileVerifiedInstallationLedger.ReconcileMissing(root.Path, "example/other", "v0.2", Commit,
+                [old with { Port = 45102 }])).Code);
+        Assert.Equal("LED02", Assert.Throws<PublisherOperatorException>(() =>
+            FileVerifiedInstallationLedger.ReconcileMissing(root.Path, "example/other", "v0.2", Commit,
+                [Entry("conflict", 45100)])).Code);
+        Assert.Equal(current.HeadId, FileVerifiedInstallationLedger.Read(root.Path).HeadId);
+    }
+
     private sealed class TestDirectory : IDisposable
     {
         public string Path { get; } = Directory.CreateTempSubdirectory("verified-ledger-").FullName;

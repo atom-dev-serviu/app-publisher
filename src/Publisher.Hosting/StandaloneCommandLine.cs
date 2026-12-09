@@ -16,7 +16,7 @@ internal static class StandaloneCommandLine
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
         if (args.Length < 4 || args[0] != "install")
-            return Fail("Usage: install NAME TAG ENV [--root PATH] [--first-port PORT] [--git-path PATH] [--node-path PATH] [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID].");
+            return Fail("Usage: install NAME TAG ENV [--root PATH] [--first-port PORT] [--git-path PATH] [--node-path PATH] [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID | --reconcile-ledger].");
         StandaloneLocalOptions local;
         try { local = StandaloneLocalOptions.Parse(args.Skip(4).ToArray(), true, Directory.GetCurrentDirectory()); }
         catch (PublisherOperatorException failure) { return Fail($"Rejected [{failure.Code}]: {failure.Message}"); }
@@ -75,6 +75,22 @@ internal static class StandaloneCommandLine
                     plan => Capture(new StandaloneIisInspector().Observe(plan), "IIS observation"));
                 var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
+                if (local.ReconcileLedger)
+                {
+                    var recovery = new StandaloneReconciliationAlgebra(runtime,
+                        StandaloneIisInstaller.ReconcileBeforeProvisioning,
+                        candidate => Capture(StandaloneIisInstaller.ReconcileLedger(candidate), "Ledger reconciliation"));
+                    return ReconcileStandaloneLedger.Get(new(inspection)).Run(recovery).Match(
+                        Succ: result =>
+                        {
+                            output.WriteLine(result.AddedParticipants == 0
+                                ? "NoChangesRequired: all requested verified targets already have matching ledger entries."
+                                : $"Succeeded: appended current reconciliation evidence for {result.AddedParticipants} previously unrecorded participants.");
+                            output.WriteLine("No IIS installation, restart, configuration or migration was requested by reconciliation. Historical records were preserved.");
+                            return 0;
+                        },
+                        Fail: _ => OperationalFailure("Ledger reconciliation refused: verify that all requested targets have matching successful provenance."));
+                }
                 if (local.ReconcileAttempt is Guid attempt)
                 {
                     var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id), "Attempt reconciliation"));

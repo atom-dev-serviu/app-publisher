@@ -44,6 +44,32 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         return LanguageExt.Prelude.unit;
     });
 
+    public static IO<int> ReconcileLedger(StandaloneDifferentialCandidate candidate) => IO.lift(() =>
+    {
+        if (!candidate.AllConserved)
+            throw new PublisherOperatorException("Ledger reconciliation requires every requested target to have verified installed provenance; no deployment is permitted.", "LED01");
+        int added = 0;
+        StandalonePublicationJournal.VerifyUnderLock(candidate.Plan, () =>
+        {
+            var plan = candidate.Plan;
+            var baseline = ObserveConservedFiles(candidate.Conserved.ToArray(), plan.Environment);
+            VerifyConserved(candidate, baseline);
+            try
+            {
+                added = FileVerifiedInstallationLedger.ReconcileMissing(plan.Root.Value,
+                    plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
+                    plan.Composition.Version.TargetObject.Value, candidate.Conserved.Select(ToVerifiedEntry).ToArray());
+            }
+            catch (PublisherOperatorException) { throw; }
+            catch (Exception ex) when (StandaloneAdmission.InvalidEvidence(ex) || ex is UnauthorizedAccessException)
+            {
+                throw new PublisherOperatorException("Ledger could not be read, validated or appended. Inspect the recorded state before retry; the reconciliation did not request IIS changes or startup.",
+                    "LED03", OperatorFailureDisposition.RecordIncomplete);
+            }
+        });
+        return added;
+    });
+
     public static IO<Guid> ReconcileBeforeProvisioning(StandaloneDifferentialCandidate candidate, Guid attemptId) =>
         IO.lift(() => StandalonePublicationJournal.ReconcileBeforeProvisioning(candidate, attemptId,
             plan => new StandaloneIisInspector().Observe(plan).Run(), VerifyHealth));

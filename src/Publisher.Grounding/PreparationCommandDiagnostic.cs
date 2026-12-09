@@ -8,7 +8,22 @@ namespace Publisher.Grounding;
 public sealed record PreparationCommandDiagnostic(
     string Phase, string Participant, string Project, int? ExitCode,
     long DurationMilliseconds, string Failure, string[] Codes,
-    SafeBuildErrorDetail[]? Details = null, string? PhysicalWorkspace = null);
+    SafeBuildErrorDetail[]? Details = null, string? PhysicalWorkspace = null)
+{
+    public string ReasonCode => Failure switch
+    {
+        "ProcessStartFailed" => "BLD12",
+        "ProcessTimeout" => "BLD11",
+        "CSharpFailure" => "BLD06",
+        "MSBuildFailure" => "BLD07",
+        "FrontendFailure" => Codes.Any(x => x.StartsWith("TS", StringComparison.Ordinal)) ? "BLD09" : "BLD08",
+        "NuGetFailure" when Codes.Contains("NU1101") || Codes.Contains("NU1102") => "BLD03",
+        "NuGetFailure" when Codes.Contains("NU1605") => "BLD04",
+        "NuGetFailure" when Codes.Contains("NU1301") => "BLD02",
+        "PublishFailed" => "BLD10",
+        _ => "BLD18"
+    };
+}
 
 internal sealed class SafeBuildOutputCodes
 {

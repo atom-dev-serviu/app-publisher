@@ -22,7 +22,7 @@ internal static class StandaloneFailure
         string journalStatus;
         try { recordIntervention(); journalStatus = " Journal: " + journalPath; }
         catch { journalStatus = " Journal update failed; last recorded phase: " + phase + ". Journal: " + journalPath; }
-        var code = build is not null ? BuildCode(build.Diagnostic) : curated?.Code ??
+        var code = build is not null ? build.Diagnostic.ReasonCode : curated?.Code ??
             (cancelled ? "APP17" : phase switch
             {
                 "PreparationStarted" => "APP07",
@@ -50,20 +50,6 @@ internal static class StandaloneFailure
                 " No Publisher IIS provisioning was requested; reobserve targets before retry."),
             code, disposition);
     }
-
-    internal static string BuildCode(PreparationCommandDiagnostic d) => d.Failure switch
-    {
-        "ProcessStartFailed" => "BLD12",
-        "ProcessTimeout" => "BLD11",
-        "CSharpFailure" => "BLD06",
-        "MSBuildFailure" => "BLD07",
-        "FrontendFailure" => d.Codes.Any(x => x.StartsWith("TS", StringComparison.Ordinal)) ? "BLD09" : "BLD08",
-        "NuGetFailure" when d.Codes.Contains("NU1101") || d.Codes.Contains("NU1102") => "BLD03",
-        "NuGetFailure" when d.Codes.Contains("NU1605") => "BLD04",
-        "NuGetFailure" when d.Codes.Contains("NU1301") => "BLD02",
-        "PublishFailed" => "BLD10",
-        _ => "BLD18"
-    };
 
     internal static T? Find<T>(Exception failure) where T : Exception
     {

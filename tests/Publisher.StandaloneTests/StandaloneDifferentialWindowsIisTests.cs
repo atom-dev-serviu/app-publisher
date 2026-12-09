@@ -174,6 +174,26 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(attemptsBefore, Directory.GetFiles(attemptsRoot, "attempt-*.json").Length);
             Assert.Equal(secondState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
             Assert.Equal(2, confirmation.Count);
+
+            // Simulate a lost *latest* ledger append in this synthetic fixture.
+            // The first immutable node and both successful journals remain.
+            var stateDirectory = Path.Combine(root, ".publisher", "states");
+            var nodes = Directory.GetFiles(stateDirectory, "*.current-state.json")
+                .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
+            Assert.Equal(2, nodes.Length);
+            var originalNode = File.ReadAllBytes(nodes[0]);
+            File.Delete(nodes[1]);
+            Assert.True(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution).IsFail);
+            var ledgerRecovery = new StandaloneReconciliationAlgebra(inspected,
+                StandaloneIisInstaller.ReconcileBeforeProvisioning, StandaloneIisInstaller.ReconcileLedger);
+            var repaired = Ok(ReconcileStandaloneLedger.Get(new(next)).Run(ledgerRecovery));
+            Assert.Equal(1, repaired.AddedParticipants);
+            Assert.Equal(originalNode, File.ReadAllBytes(nodes[0]));
+            Assert.Equal(2, FileVerifiedInstallationLedger.Read(root).Participants.Count);
+            Assert.Equal(0, Ok(ReconcileStandaloneLedger.Get(new(next)).Run(ledgerRecovery)).AddedParticipants);
+            Assert.Equal(attemptsBefore, Directory.GetFiles(attemptsRoot, "attempt-*.json").Length);
+            Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
+            Assert.Equal(2, confirmation.Count);
         }
         catch (Exception ex)
         {

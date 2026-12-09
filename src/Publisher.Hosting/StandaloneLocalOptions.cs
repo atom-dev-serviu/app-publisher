@@ -8,7 +8,7 @@ namespace Publisher.Hosting;
 // Root selection precedes configuration discovery; the file cannot redirect
 // the deployment root or authorize an apply/reconciliation.
 internal sealed record StandaloneLocalOptions(WindowsInstallDirectory Root, int FirstPort,
-    PublisherToolchain Tools, bool Apply, string? Certificate, Guid? ReconcileAttempt)
+    PublisherToolchain Tools, bool Apply, string? Certificate, Guid? ReconcileAttempt, bool ReconcileLedger)
 {
     internal static WindowsInstallDirectory ResolveRoot(string? explicitRoot, string currentDirectory) =>
         WindowsInstallDirectory.Transform(new(explicitRoot ?? currentDirectory)).Match(
@@ -29,7 +29,7 @@ internal sealed record StandaloneLocalOptions(WindowsInstallDirectory Root, int 
                     throw new PublisherOperatorException("Missing value for " + key + ".", "ARG02");
                 value = options[++i];
             }
-            else if (arg == "--apply") { key = arg; value = "true"; }
+            else if (arg == "--apply" || (composition && arg == "--reconcile-ledger")) { key = arg; value = "true"; }
             else if (composition && (arg.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal) ||
                                       arg.StartsWith("--reconcile-attempt=", StringComparison.Ordinal)))
             {
@@ -42,6 +42,9 @@ internal sealed record StandaloneLocalOptions(WindowsInstallDirectory Root, int 
                 throw new PublisherOperatorException("Duplicate option: " + key + ".", "ARG04");
         }
         var apply = values.ContainsKey("--apply");
+        var reconcileLedger = values.ContainsKey("--reconcile-ledger");
+        if (reconcileLedger && (apply || values.ContainsKey("--reconcile-attempt")))
+            throw new PublisherOperatorException("--reconcile-ledger, --apply and --reconcile-attempt are mutually exclusive.", "ARG04");
         Guid? reconcile = null;
         if (values.TryGetValue("--reconcile-attempt", out var rawAttempt))
         {
@@ -69,7 +72,7 @@ internal sealed record StandaloneLocalOptions(WindowsInstallDirectory Root, int 
         var tools = PublisherToolchain.Resolve(root.Value,
             values.GetValueOrDefault("--git-path") ?? config.GitPath,
             values.GetValueOrDefault("--node-path") ?? config.NodePath);
-        return new(root, port.Value, tools, apply, values.GetValueOrDefault("--https-certificate-thumbprint"), reconcile);
+        return new(root, port.Value, tools, apply, values.GetValueOrDefault("--https-certificate-thumbprint"), reconcile, reconcileLedger);
     }
 
     internal void Describe(TextWriter output)
