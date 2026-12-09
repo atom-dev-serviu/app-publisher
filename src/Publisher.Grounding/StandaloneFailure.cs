@@ -51,7 +51,7 @@ internal static class StandaloneFailure
             code, disposition);
     }
 
-    private static string BuildCode(PreparationCommandDiagnostic d) => d.Failure switch
+    internal static string BuildCode(PreparationCommandDiagnostic d) => d.Failure switch
     {
         "ProcessStartFailed" => "BLD12",
         "ProcessTimeout" => "BLD11",

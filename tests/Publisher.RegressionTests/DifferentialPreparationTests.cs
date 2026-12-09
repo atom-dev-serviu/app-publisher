@@ -169,7 +169,8 @@ public sealed partial class DifferentialPlanningTests
             prepared => IO.lift(() => ObservePrepared(prepared)));
         var request = new StageDifferentialPreparation.Request(name,
             scenario.Objective.Version.Tag, DeploymentEnvironment.Staging);
-        var staged = Require(StageDifferentialPreparation.Get(request).Run(runtime)).Stage;
+        var staged = Require(StageDifferentialPreparation.Get(request).Run(runtime)).Stage.Match(
+            Some: x => x, None: () => throw new InvalidOperationException("Expected prepared artifacts."));
         Assert.Single(staged.Preparation.Applications);
         Assert.Equal(4, staged.Preparation.Scope.Conserved.Count());
         Assert.Equal(2, observation.Effects.Count(e => e == "installed"));
@@ -189,6 +190,34 @@ public sealed partial class DifferentialPlanningTests
             Assert.Equal(2, changing.HealthReadCount);
             Assert.Contains(Management.Resource + ":publish", selected.Effects);
         }
+    }
+
+    [Fact]
+    public void All_conserved_stage_succeeds_without_artifacts_and_rejects_later_drift()
+    {
+        var landing = Versioned(false);
+        var bindings = Bindings(landing, "existing");
+        var prior = SuccessfulLanding(landing, bindings);
+        var profile = Require(Profile.Transform(new(bindings.Profile, landing.Version.Repository,
+            [DeploymentEnvironment.Staging])));
+        var observation = new DifferentialReadOnlyFixture(profile, landing, bindings, [prior], Observed(prior));
+        var builder = new RecordingDifferentialBuilder(landing);
+        var runtime = new DifferentialStagingAlgebra(observation, builder,
+            _ => IO.lift<ImmutableArray<ArtifactObservation>>(() => throw new InvalidOperationException("No artifacts may be observed.")));
+        var request = new StageDifferentialPreparation.Request(bindings.Profile, landing.Version.Tag, DeploymentEnvironment.Staging);
+        var response = Require(StageDifferentialPreparation.Get(request).Run(runtime));
+        Assert.True(response.NoChangesRequired);
+        Assert.True(response.Stage.IsNone);
+        Assert.False(response.Candidate.RequiresChanges);
+        Assert.Empty(builder.Effects);
+        Assert.Equal(2, observation.Effects.Count(e => e == "installed"));
+
+        var changing = new ReobservingPlanning(new DifferentialReadOnlyFixture(profile, landing,
+            bindings, [prior], Observed(prior)), "tamper");
+        var alternative = new DifferentialStagingAlgebra(changing, builder,
+            _ => IO.lift<ImmutableArray<ArtifactObservation>>(() => throw new InvalidOperationException("No artifacts.")));
+        Assert.True(StageDifferentialPreparation.Get(request).Run(alternative).IsFail);
+        Assert.Empty(builder.Effects);
     }
 
     private sealed class ReobservingPlanning(PlanDifferentialPublication.Algebra inner, string mode)

@@ -102,7 +102,8 @@ public sealed partial class DifferentialPlanningTests
                 DeploymentEnvironment.Staging)).Run(runtime);
             Assert.True(result.IsSucc, result.Match(
                 Succ: _ => "Staged", Fail: e => e.ToString()));
-            var stage = Require(result).Stage;
+            var stage = Require(result).Stage.Match(
+                Some: x => x, None: () => throw new InvalidOperationException("Expected prepared artifacts."));
             Assert.Equal(expected, stage.Candidate);
             Assert.Equal(4, stage.Preparation.Scope.Conserved.Count());
             var artifact = Assert.Single(stage.Preparation.Applications);

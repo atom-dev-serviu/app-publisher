@@ -377,17 +377,21 @@ public static class CommandLine
             using var nuget = ReadNuGetCredentials(feeds, input);
             if (nuget is null) return Fail("Invalid or missing NuGet credentials.");
             if (absolve) error.WriteLine(IisWarning);
+            var diagnostic = new ProfilePreparationDiagnostics();
             try
             {
                 var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
-                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token, useGitCredentialManager).Inspect);
+                var sources = new SourceAlgebra(profiles, repo => diagnostic.Capture(new GitTagReader(token, useGitCredentialManager).Read(repo), "Git tag discovery: " + repo.Value));
+                var inspect = new SourceInspectionAlgebra(sources, version => diagnostic.Capture(new TaggedCompositionInspector(token, useGitCredentialManager).Inspect(version), "Pinned source inspection"));
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var planning = new PlanningAlgebra(inspect, bindings, absolve ? new PhysicalDestinationInspector().Observe : new IisEnvironmentInspector().Observe);
                 var registry = new PreparationWorkspaceRegistry(token, useGitCredentialManager);
                 var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: publish, nugetCredentials: nuget);
-                var preparation = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
+                var preparation = new PreparationAlgebra(sources, version => diagnostic.Capture(registry.Acquire(version), "Source acquisition"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Restore(workspace, app, env), "Restore"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Build(workspace, app, env), "Build"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Publish(workspace, app, env), "Artifact publish"));
                 var runtime = new StagingAlgebra(planning, preparation, builder.ObserveArtifacts);
                 var request = from p in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
@@ -455,9 +459,17 @@ public static class CommandLine
                         }
                         output.WriteLine("No deployment performed or authorized. Staged host/runtime and directory-access checks passed. SQL and effective configuration are the environment owner's responsibility.");
                         return 0;
-                    }, Fail: e => CheckFailure(e.ToString(), absolve)), Fail: e => Fail(e.ToString()));
+                    }, Fail: _ => diagnostic.Write(error, "Staging rejected: verify profile, source, bindings and host observations.")), Fail: e => Fail(e.ToString()));
             }
-            catch (Exception) { return CheckFailure("Staging failed. Check the profile, sources, build and IIS prerequisites.", absolve); }
+            catch (Exception ex)
+            {
+                // Publication may already have begun. Do not claim absence of effects.
+                if (publish) return OperatorFailurePresentation.Write(error, new PublisherOperatorException(
+                    "Publication command interrupted (" + ex.GetType().Name + "). Inspect journal and destination state before retry.",
+                    "PUB10", OperatorFailureDisposition.EffectsUncertain));
+                diagnostic.Remember(ex, "Staging");
+                return diagnostic.Write(error, "Staging failed.");
+            }
         }
         if (args.Length >= 4 && args[0] == "prepare")
         {
@@ -469,15 +481,19 @@ public static class CommandLine
                 return Fail("A nonempty GitHub token is required on stdin.");
             using var nuget = ReadNuGetCredentials(feeds, input);
             if (nuget is null) return Fail("Invalid or missing NuGet credentials.");
+            var diagnostic = new ProfilePreparationDiagnostics();
             try
             {
                 var root = profileDirectory ?? Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token, useGitCredentialManager).Read);
+                var sources = new SourceAlgebra(profiles, repo => diagnostic.Capture(new GitTagReader(token, useGitCredentialManager).Read(repo), "Git tag discovery: " + repo.Value));
                 var registry = new PreparationWorkspaceRegistry(token, useGitCredentialManager);
                 var builder = new DotnetArtifactBuilder(registry, nugetCredentials: nuget);
-                var runtime = new PreparationAlgebra(sources, registry.Acquire, builder.Restore, builder.Build, builder.Publish);
+                var runtime = new PreparationAlgebra(sources, version => diagnostic.Capture(registry.Acquire(version), "Source acquisition"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Restore(workspace, app, env), "Restore"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Build(workspace, app, env), "Build"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Publish(workspace, app, env), "Artifact publish"));
                 var request = from p in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
                               from env in DeploymentEnvironment.Transform(new(args[3]))
@@ -492,9 +508,9 @@ public static class CommandLine
                             output.WriteLine($"{a.Application.Resource.Value}\t{registry.PhysicalPath(r.Preparation.Workspace, a.Directory.Value)}\t{a.Manifest.Files.Count()} files");
                         output.WriteLine("Artifacts are retained for inspection; they do not authorize deployment.");
                         return 0;
-                    }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
+                    }, Fail: _ => diagnostic.Write(error, "Preparation rejected: verify the requested profile, tag and artifact evidence.")), Fail: e => Fail(e.ToString()));
             }
-            catch (Exception) { return Fail("Preparation failed. Check the source, SDK and NuGet configuration."); }
+            catch (Exception ex) { diagnostic.Remember(ex, "Preparation"); return diagnostic.Write(error, "Preparation failed."); }
         }
         if (args.Length >= 4 && args[0] == "prepare-diff")
         {
@@ -509,21 +525,24 @@ public static class CommandLine
                 return Fail("Missing or invalid explicit GitHub Packages credentials.");
             PreparationWorkspaceRegistry? registry = null;
             bool retained = false;
+            var diagnostic = new ProfilePreparationDiagnostics();
             try
             {
                 var root = profileDirectory ?? Path.Combine(Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData), "AppPublisher", "profiles");
                 var profiles = new FileProfileRegistry(root).CreateAlgebra();
-                var sources = new SourceAlgebra(profiles, new GitTagReader(token).Read);
-                var inspect = new SourceInspectionAlgebra(sources, new TaggedCompositionInspector(token).Inspect);
+                var sources = new SourceAlgebra(profiles, repo => diagnostic.Capture(new GitTagReader(token).Read(repo), "Git tag discovery: " + repo.Value));
+                var inspect = new SourceInspectionAlgebra(sources, version => diagnostic.Capture(new TaggedCompositionInspector(token).Inspect(version), "Pinned source inspection"));
                 var bindings = new FileBindingRegistry(root).CreateAlgebra(profiles);
                 var journal = new FilePublicationJournal(JournalDirectory()).CreateListingAlgebra();
                 var planning = new DifferentialPlanningAlgebra(inspect, bindings, journal,
                     new IisEnvironmentInspector().Observe, new InstalledApplicationInspector().Observe);
                 registry = new PreparationWorkspaceRegistry(token);
                 var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true, nugetCredentials: nuget);
-                var preparation = new PreparationAlgebra(sources, registry.Acquire,
-                    builder.Restore, builder.Build, builder.Publish);
+                var preparation = new PreparationAlgebra(sources, version => diagnostic.Capture(registry.Acquire(version), "Source acquisition"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Restore(workspace, app, env), "Restore"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Build(workspace, app, env), "Build"),
+                    (workspace, app, env) => diagnostic.Capture(builder.Publish(workspace, app, env), "Artifact publish"));
                 var runtime = new DifferentialStagingAlgebra(planning, preparation, builder.ObserveArtifacts);
                 var request = from profile in ProfileName.Transform(new(args[1]))
                               from tag in PublicationTag.Transform(new(args[2]))
@@ -532,7 +551,13 @@ public static class CommandLine
                 return request.Match(Succ: req => StageDifferentialPreparation.Get(req).Run(runtime).Match(
                     Succ: result =>
                     {
-                        var staged = result.Stage;
+                        if (result.NoChangesRequired)
+                        {
+                            output.WriteLine("NoChangesRequired: all participants were reobserved as conserved; no artifacts or deployment effects were produced.");
+                            return 0;
+                        }
+                        var staged = result.Stage.Match(Some: x => x,
+                            None: () => throw new InvalidOperationException("Missing differential stage."));
                         var outputArtifacts = staged.Preparation;
                         output.WriteLine($"Differential stage: {outputArtifacts.Scope.Candidate.Bindings.Profile.Value} {outputArtifacts.Scope.Candidate.Objective.Version.Tag.Value}");
                         foreach (var selected in outputArtifacts.Scope.Candidate.Decisions)
@@ -545,22 +570,23 @@ public static class CommandLine
                         output.WriteLine("No IIS files, services, configuration, SQL or journal were modified. This is not deployment authorization.");
                         retained = true;
                         return 0;
-                    }, Fail: _ => Fail("Differential preparation was rejected. Verify live installations, source, journal, selected build and re-observation.")),
+                    }, Fail: _ => diagnostic.Write(error, "Differential preparation rejected: verify live installations, source, journal and re-observation.")),
                     Fail: e => Fail(e.ToString()));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return Fail("Differential preparation failed. Verify the profile, Git sources, Windows/IIS observations and SDK.");
+                diagnostic.Remember(ex, "Differential preparation");
+                return diagnostic.Write(error, "Differential preparation failed.");
             }
             finally
             {
-                if (!retained && registry is not null)
+                if (!retained && registry is not null && !diagnostic.HasFailure)
                 {
                     // Clean only workspaces acquired in this invocation, never IIS or
                     // an operator's installation. Diagnostic artifacts are retained
                     // only after successful full differential revalidation.
                     try { registry.DeleteOwnedWorkspaces(); }
-                    catch (Exception) { /* Fail closed; leave forensic workspace. */ }
+                    catch (Exception) { error.WriteLine("Warning [APP28]: owned workspace cleanup failed; inspect the retained temporary directory."); }
                 }
             }
         }
