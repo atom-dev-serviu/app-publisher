@@ -310,3 +310,14 @@ without overwriting, preview remains read-only. See [local configuration](standa
 Implementation added on the diagnostics branch; CI and a real portable Node
 frontend build remain required evidence. Legacy profile commands are not given
 a deployment-root configuration implicitly.
+
+### Realization increment — 2026-12-09
+
+- Corrected config reader build failure CS1739 (ReadAtLeast parameter).
+- Standalone apply no-op: verify conserved live observations, health, stable nonsecret files during verification, and ledger under the root lock. Return explicit Option<Guid>.None on success; no attempt or ledger delta. Missing ledger coverage is APP27, not automatic reinstallation.
+- Standalone init shares bounded build execution/diagnostics and retains failed physical workspaces. Git failures preserve curated causes; release of an owned init mapping is attempted without hiding original errors.
+- Common admission for init and install: new journal targets record pool and port in addition to site and directory. Recognized preparation-only attempts remain admissible subject to fresh target observation. Recognized unresolved provisioning/copy histories before owner handoff can admit only disjoint site/pool/path/port scopes. Legacy incomplete scope, unrecognized history and any handoff/start uncertainty remain conservative blockers. Existing records are not rewritten or deleted.
+- Read-only attempt list, attempt status GUID, state list, and --version. Default root is working directory; optional --root PATH. No first-port or credentials for history queries. They report historical evidence, not live health; a failed attempt can be queried successfully.
+- Profile prepare/stage/differential preparation present physical retained workspace/artifact paths instead of ephemeral drive paths.
+- Evidence: 03a4612 failed build in both CI jobs; subsequent 8eef040 compiled on Ubuntu and ran 299 regression tests, 298 passed; FM009 rejected nullable attempt identity. Replaced with Option<Guid> in the subsequent increment. Final integrated Windows/Ubuntu CI still required.
+- Remaining: complete profile-based diagnostic propagation and no-op differential preparation, explicit reconciliation of partial/unknown effects and ledger, cleanup warning semantics and safe abandoned mapping recovery, full per-scenario matrix coverage. No production deployment is authorized.

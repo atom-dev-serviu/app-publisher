@@ -23,13 +23,13 @@ public sealed class ExecuteStandaloneDifferentialInstallation : Feature<
 
     public sealed class Response
     {
-        private Response(Guid? attemptId) => AttemptId = attemptId;
-        public Guid? AttemptId { get; }
-        public bool NoChangesRequired => !AttemptId.HasValue;
+        private Response(Option<Guid> attemptId) => AttemptId = attemptId;
+        public Option<Guid> AttemptId { get; }
+        public bool NoChangesRequired => AttemptId.IsNone;
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern Response NewResponse(Guid? attemptId);
+    private static extern Response NewResponse(Option<Guid> attemptId);
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
@@ -41,7 +41,7 @@ public sealed class ExecuteStandaloneDifferentialInstallation : Feature<
                 inspected.Candidate.Decisions.Where(d => d.Operation == DifferentialOperationKind.Block)
                     .Select(d => d.Target.SiteName + ": " + d.Explanation))))
         from id in inspected.Candidate.AllConserved
-            ? alg.VerifyConservedOnly(inspected.Candidate).Map(_ => (Guid?)null)
-            : alg.InstallDifferential(inspected.Candidate).Map(value => (Guid?)value)
+            ? alg.VerifyConservedOnly(inspected.Candidate).Map(_ => Option<Guid>.None)
+            : alg.InstallDifferential(inspected.Candidate).Map(value => LanguageExt.Prelude.Some(value))
         select NewResponse(id);
 }

@@ -34,7 +34,8 @@ internal static class StandaloneHistoryCommandLine
                 output.WriteLine("Historical verified-state ledger only; current IIS, files and health were not inspected.");
                 return 0;
             }
-            var attempts = id == Guid.Empty ? StandaloneHistory.List(root) : [StandaloneHistory.Find(root, id)];
+            IReadOnlyList<StandaloneHistory.Attempt> attempts = id == Guid.Empty
+                ? StandaloneHistory.List(root) : [StandaloneHistory.Find(root, id)];
             if (attempts.Count == 0) output.WriteLine("No recorded standalone attempts.");
             foreach (var attempt in attempts)
             {

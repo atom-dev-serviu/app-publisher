@@ -44,6 +44,18 @@ public sealed class PreparationWorkspaceRegistry
         return checkout;
     }
 
+    // Translate owned virtual paths for presentation after process exit.
+    // The physical path is evidence for inspection, not deployment authority.
+    public string PhysicalPath(PreparationWorkspace workspace, string virtualPath)
+    {
+        var checkout = RequireOwned(workspace);
+        var relative = Path.GetRelativePath(checkout.Workspace.FullName, virtualPath);
+        if (Path.IsPathRooted(relative) || relative == ".." ||
+            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new IOException("Path is not within the owned preparation workspace.");
+        return Path.GetFullPath(Path.Combine(checkout.Lease.PhysicalPath, relative));
+    }
+
     // Remove only the workspace identified by the accepted evidence, not all
     // other preparations that happen to belong to this runtime.
     internal void DeleteOwnedWorkspace(PreparationWorkspace workspace)

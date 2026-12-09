@@ -397,7 +397,8 @@ public static class CommandLine
                     Succ: r =>
                     {
                         output.WriteLine(absolve ? "Plan and complete artifacts matched; authorized physical destinations rechecked, IIS unverified." : "Plan and complete artifacts matched; current IIS target evidence rechecked.");
-                        output.WriteLine("Workspace: " + r.Stage.Preparation.Workspace.Directory.Value);
+                        output.WriteLine("Physical workspace: " + registry.PhysicalPath(r.Stage.Preparation.Workspace,
+                            r.Stage.Preparation.Workspace.Directory.Value));
                         var prerequisites = CheckStagedPrerequisites.Get(new(r.Stage)).Run(new StagedPrerequisiteInspector().CreateAlgebra());
                         if (prerequisites.IsFail)
                             return CheckFailure(prerequisites.Match(Succ: _ => "", Fail: e => e.ToString()), absolve);
@@ -485,9 +486,10 @@ public static class CommandLine
                     Succ: r =>
                     {
                         output.WriteLine("All required artifacts prepared. No IIS application was modified.");
-                        output.WriteLine("Owned diagnostic workspace: " + r.Preparation.Workspace.Directory.Value);
+                        output.WriteLine("Owned physical diagnostic workspace: " + registry.PhysicalPath(r.Preparation.Workspace,
+                            r.Preparation.Workspace.Directory.Value));
                         foreach (var a in r.Preparation.Applications)
-                            output.WriteLine($"{a.Application.Resource.Value}\t{a.Directory.Value}\t{a.Manifest.Files.Count()} files");
+                            output.WriteLine($"{a.Application.Resource.Value}\t{registry.PhysicalPath(r.Preparation.Workspace, a.Directory.Value)}\t{a.Manifest.Files.Count()} files");
                         output.WriteLine("Artifacts are retained for inspection; they do not authorize deployment.");
                         return 0;
                     }, Fail: e => Fail(e.ToString())), Fail: e => Fail(e.ToString()));
@@ -535,9 +537,10 @@ public static class CommandLine
                         output.WriteLine($"Differential stage: {outputArtifacts.Scope.Candidate.Bindings.Profile.Value} {outputArtifacts.Scope.Candidate.Objective.Version.Tag.Value}");
                         foreach (var selected in outputArtifacts.Scope.Candidate.Decisions)
                             output.WriteLine($"{selected.Application.Resource.Value}\t{selected.Operation.Value}");
-                        output.WriteLine("Owned diagnostic workspace: " + outputArtifacts.Workspace.Directory.Value);
+                        output.WriteLine("Owned physical diagnostic workspace: " + registry.PhysicalPath(outputArtifacts.Workspace,
+                            outputArtifacts.Workspace.Directory.Value));
                         foreach (var artifact in outputArtifacts.Applications)
-                            output.WriteLine($"Prepared: {artifact.Application.Resource.Value}\t{artifact.Directory.Value}\t{artifact.Manifest.Files.Count()} files");
+                            output.WriteLine($"Prepared: {artifact.Application.Resource.Value}\t{registry.PhysicalPath(outputArtifacts.Workspace, artifact.Directory.Value)}\t{artifact.Manifest.Files.Count()} files");
                         output.WriteLine("Changed artifacts re-observed and all previously conserved applications checked again.");
                         output.WriteLine("No IIS files, services, configuration, SQL or journal were modified. This is not deployment authorization.");
                         retained = true;

@@ -106,7 +106,8 @@ internal static class StandaloneCommandLine
                             if (result.NoChangesRequired)
                                 output.WriteLine("NoChangesRequired: all pinned targets were reverified; no installation attempt or ledger delta was created.");
                             else
-                                output.WriteLine($"Succeeded: Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
+                                output.WriteLine("Succeeded: Standalone installation completed and verified. Attempt: " +
+                                    result.AttemptId.Match(Some: id => id.ToString("D"), None: () => "unavailable"));
                             return 0;
                         },
                         Fail: e => safeFailure is null && e.Message.StartsWith("Standalone plan blocked: ", StringComparison.Ordinal)

@@ -25,7 +25,7 @@ public static class StandaloneHistory
         "Succeeded", "InterventionRequired", "ClosedWithoutInstallation"
     };
 
-    public static IReadOnlyList<Attempt> List(string root) => Read(root, directory =>
+    public static IReadOnlyList<Attempt> List(string root) => Read<IReadOnlyList<Attempt>>(root, directory =>
         directory is null ? [] : StandalonePublicationJournal.AttemptFiles(directory)
             .Select(file => ReadAttempt(root, file)).OrderBy(x => x.Events[0].At).ToArray());
 
@@ -90,7 +90,7 @@ public static class StandaloneHistory
         var closed = StandaloneAttemptRecovery.HasValidClosure(state);
         if (events[^1].Phase == "ClosedWithoutInstallation" && !closed)
             throw new InvalidDataException("Invalid closure evidence.");
-        var diagnostic = Path.Combine(root, ".publisher", "diagnostics", "diagnostic-" + id.ToString("N") + ".json");
+        string? diagnostic = Path.Combine(root, ".publisher", "diagnostics", "diagnostic-" + id.ToString("N") + ".json");
         PrivateJournalDirectory.Ensure(Path.GetDirectoryName(diagnostic)!, create: false);
         if (File.Exists(diagnostic))
         {

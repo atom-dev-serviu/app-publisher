@@ -138,8 +138,9 @@ public sealed partial class StandaloneWindowsIisTests
                 diffInstaller.Install, diffInstaller.InstallDifferential, diffInstaller.VerifyConservedOnly);
             var outcome = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
             Assert.False(outcome.NoChangesRequired);
-            Assert.NotNull(outcome.AttemptId);
-            Assert.NotEqual(Guid.Empty, outcome.AttemptId.Value);
+            Assert.True(outcome.AttemptId.IsSome);
+            var newAttemptId = outcome.AttemptId.Match(Some: x => x, None: () => throw new InvalidOperationException("Missing attempt."));
+            Assert.NotEqual(Guid.Empty, newAttemptId);
             var secondState = FileVerifiedInstallationLedger.Read(root);
             Assert.Equal(2, secondState.Participants.Count);
             Assert.NotEqual(firstState.HeadId, secondState.HeadId);
@@ -157,7 +158,7 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(firstPort.Value, new Uri(after.Conserved.Single(t => t.SiteName == oldSite).Address.Value).Port);
             var attemptsRoot = Path.Combine(root, ".publisher", "attempts");
             using var journal = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(attemptsRoot,
-                "attempt-" + outcome.AttemptId!.Value.ToString("N") + ".json")));
+                "attempt-" + newAttemptId.ToString("N") + ".json")));
             var events = journal.RootElement.GetProperty("events");
             Assert.Equal("Succeeded", events[events.GetArrayLength() - 1].GetProperty("phase").GetString());
             Assert.Contains(events.EnumerateArray(),
@@ -169,7 +170,7 @@ public sealed partial class StandaloneWindowsIisTests
             var attemptsBefore = Directory.GetFiles(attemptsRoot, "attempt-*.json").Length;
             var noChanges = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
             Assert.True(noChanges.NoChangesRequired);
-            Assert.Null(noChanges.AttemptId);
+            Assert.True(noChanges.AttemptId.IsNone);
             Assert.Equal(attemptsBefore, Directory.GetFiles(attemptsRoot, "attempt-*.json").Length);
             Assert.Equal(secondState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
             Assert.Equal(2, confirmation.Count);

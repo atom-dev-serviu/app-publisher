@@ -137,5 +137,5 @@ internal static class StandaloneAdmission
         b.StartsWith(a + "\\", StringComparison.OrdinalIgnoreCase);
 
     internal static bool InvalidEvidence(Exception e) =>
-        e is IOException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException or JsonException;
+        e is IOException or InvalidDataException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException or JsonException;
 }
