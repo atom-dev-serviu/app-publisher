@@ -369,3 +369,60 @@ The intermediate f043ffe CI failed compilation because Hosting referenced
 an internal Grounding type; subsequent commit 3d0ea5d exposes the curated
 reason through the public diagnostic and confines exception traversal to
 Hosting. Integrated tests for the latest increment must still be checked.
+
+### Realization increment — bounded partial recovery, workspace lease, profile outcomes
+
+- CI 48224588916 compiled both jobs; 311/313 regressions passed on each OS.
+  Two profile environment rejection assertions exposed a lost model reason and
+  a changed exit contract. PRO01 now preserves the exact known environment
+  rejection, with exit 3. No environment is created.
+- HTTP partial composition recovery: existing --reconcile-attempt=GUID accepts
+  only a strictly recognized preparation/provisioning/copy prefix before
+  configuration handoff, with complete original scheme/port/pool/path
+  evidence. Prepared set must equal the absent set; surviving participants
+  retain independent successful origin evidence and health. Under the root
+  lock, require free ports, absent sites/pools and paths, and no contradictory
+  ledger entry. The owner removes resources separately; Publisher performs no
+  destructive action. Closure proof records PublisherPreHandoffHttpResourcesAbsent
+  rather than falsely claiming provisioning never began. Older journals without
+  scheme and HTTPS effects remain unsupported; no claim about external database
+  or application effects. Init partial reconciliation remains unsupported.
+- Workspace lease: write bounded identity record in private temp workspace
+  before SUBST, hold live file handle through usage, preserve on uncertain
+  acquisition. `workspace list` observes only mappings visible to current
+  execution context; `workspace release DRIVE: LEASE_GUID --confirm-stopped`
+  requires matching current user private workspace and exclusive inactive
+  lease, exact current mapping and owner confirmation that children/other
+  processes stopped. Never deletes physical contents. Legacy mappings without
+  marker remain unattributed. SUBST has no atomic compare-and-delete, so do
+  not perform concurrent manual remapping. Inactive lease does not prove
+  child processes exited.
+- Profile publication: Work returns stable numeric Error identities in Eff
+  for revalidation, admission, verified bounded recovery, failed recovery,
+  cancellation, configuration/startup uncertainty and journal failure.
+  Hosting projects PUB03/04/06/07/08/09/10 with exits 3/5/6/7; unknown errors
+  remain uncertain and raw messages withheld. Profile initial publication
+  records WorkspaceCleanupWarning and still requires final health for
+  coordinated mode. Files-only mode does not claim IIS verification.
+- Source checkout SRC11/SRC12 reports bounded missing/modified paths; preserves
+  physical workspace and attempts mapping release. APP11 names missing host
+  prerequisites; APP06 requests fresh preview; BLD17 reports required and
+  observed disk bytes. APP12/APP23 retain allowlisted PowerShell substage and
+  exit code without raw stderr.
+- Real Windows IIS fixture now copies an official CI Node distribution into
+  the synthetic deployment-local .publisher/Tools, reads local YAML, and
+  verifies both node and npm executable identities during an actual .NET
+  build and artifact publication without network package dependencies.
+- fd834a4 Ubuntu passed. 1953387 Ubuntu passed; Windows 27 initial Standalone
+  tests and 322/322 regressions passed, but integrated IIS job cancelled by
+  next commit. Latest combined changes require integrated CI and executable
+  smoke before they can be called fully verified.
+
+Compatibility: new closure proof, cleanup event and Reconciled ledger
+operation are not guaranteed readable by earlier binaries. Preserve original
+branch, executable and data; do not switch back after using new journal/state
+transitions. No live environment or appsettings touched. Outstanding: general
+recovery after configuration/startup, HTTPS residue, init partial recovery,
+direct live-workspace process-tree proof, complete per-ID response and
+acceptance coverage across all legacy profile commands, detailed diagnostic
+retention policy. These cannot be treated as completed by the bounded cases.

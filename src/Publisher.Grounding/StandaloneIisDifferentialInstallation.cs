@@ -99,7 +99,7 @@ public sealed partial class StandaloneIisInstaller
                 var bytes = prepared[target.SiteName].Manifest.Files.Sum(f => (decimal)f.Length);
                 var available = new DriveInfo(Path.GetPathRoot(target.Destination.Value)!).AvailableFreeSpace;
                 if (bytes > available)
-                    throw new IOException("Insufficient free disk capacity for a selected standalone installation.");
+                    throw new PublisherOperatorException($"Insufficient disk capacity for {target.SiteName}: requires at least {bytes} bytes; observed {available} bytes free.", "BLD17");
             }
 
             journal.Record("ProvisioningStarted");
@@ -195,12 +195,12 @@ public sealed partial class StandaloneIisInstaller
         var current = new StandaloneIisInspector().Observe(plan).Run();
         if (!current.IsElevated || !current.DotnetSdkAvailable ||
             !current.AspNetCoreModuleAvailable || !current.HostingRuntimeAvailable)
-            throw new IOException("Standalone differential execution requires elevated x64 IIS, ANCM, SDK and ASP.NET Core runtime.");
+            throw HostPrerequisiteFailure(current);
         var refreshed = Require(StandaloneDifferentialCandidate.Transform(new(plan, current)));
         if (refreshed.HasBlocks || !refreshed.RequiresChanges ||
             !refreshed.Decisions.Select(d => (d.Target.SiteName, d.Operation.Value))
                 .SequenceEqual(accepted.Decisions.Select(d => (d.Target.SiteName, d.Operation.Value))))
-            throw new IOException("Standalone installation state changed before the selected publication effects.");
+            throw new PublisherOperatorException("Standalone installation state changed before the selected publication effects. Run a fresh preview.", "APP06");
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(plan.Root.Value);
     }
 

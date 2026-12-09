@@ -218,15 +218,27 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     private static T Require<T>(Fin<T> value) =>
         value.Match(Succ: x => x, Fail: error => throw new InvalidOperationException(error.ToString()));
 
+    private static PublisherOperatorException HostPrerequisiteFailure(Publisher.Spaces.Evidence.StandaloneIisObservation evidence)
+    {
+        var missing = new List<string>();
+        if (!evidence.IsElevated) missing.Add("elevated execution");
+        if (!evidence.IisAvailable) missing.Add("local IIS");
+        if (!evidence.DotnetSdkAvailable) missing.Add(".NET SDK");
+        if (!evidence.AspNetCoreModuleAvailable) missing.Add("IIS ASP.NET Core Module V2");
+        if (!evidence.HostingRuntimeAvailable) missing.Add("ASP.NET Core 10 runtime");
+        return new PublisherOperatorException("Unverified host prerequisites: " + string.Join(", ", missing) +
+            ". No provisioning is authorized.", "APP11");
+    }
+
     private static void RequireCleanCandidate(StandaloneInstallationPlan plan)
     {
         var observation = new StandaloneIisInspector().Observe(plan).Run();
         if (!observation.IsElevated || !observation.AspNetCoreModuleAvailable ||
             !observation.DotnetSdkAvailable || !observation.HostingRuntimeAvailable)
-            throw new IOException("Standalone installation requires an elevated Windows host with the .NET SDK, ASP.NET Core 10 runtime and IIS ASP.NET Core Module.");
+            throw HostPrerequisiteFailure(observation);
         var match = Require(StandaloneCoincidence.Transform(new(plan, observation)));
         if (!match.AllCreation)
-            throw new IOException("One or more targets are not safe new-creation candidates.");
+            throw new PublisherOperatorException("One or more targets are not safe new-creation candidates. Run a fresh preview for resource-level conflicts.", "APP06");
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(plan.Root.Value);
     }
 

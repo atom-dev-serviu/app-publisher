@@ -8,6 +8,24 @@ namespace Publisher.Grounding;
 // user-controlled deployment directories or an untrusted working directory.
 internal static class StandalonePowerShell
 {
+    internal static PublisherOperatorException DescribeFailure(string resourceName, string failureMessage, int exitCode, string diagnostic)
+    {
+        var (code, prefix, phases, disposition) = resourceName switch
+        {
+            "Publisher.Grounding.ProvisionStandaloneIis.ps1" => ("APP12", "Standalone IIS provisioning failed at ",
+                new[] { "preflight", "provisioning", "commit IIS", "ACL identity resolution", "ACL", "verify ACL", "verify IIS" },
+                OperatorFailureDisposition.EffectsUncertain),
+            "Publisher.Grounding.FinalizeStandaloneIis.ps1" => ("APP23", "Standalone IIS startup finalization failed at ",
+                new[] { "preflight", "enable IIS automatic start", "verify persisted IIS auto start" },
+                OperatorFailureDisposition.EffectsUncertain),
+            _ => ("INS18", "", Array.Empty<string>(), OperatorFailureDisposition.FailedWithoutProvisioning)
+        };
+        var stage = phases.FirstOrDefault(phase => diagnostic.Split('\n').Any(line =>
+            line.TrimEnd('\r').Equals(prefix + phase, StringComparison.Ordinal)));
+        return new PublisherOperatorException(failureMessage + " PowerShell exit: " + exitCode +
+            (stage is null ? "; substage not established." : "; substage: " + stage + "."), code, disposition);
+    }
+
     public static string Run(string resourceName, string json, int timeoutMs,
         string failureMessage, Action<string>? syntheticDiagnostic = null)
     {
@@ -46,7 +64,8 @@ internal static class StandalonePowerShell
             if (!process.WaitForExit(timeoutMs))
             {
                 try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
-                throw new TimeoutException("Standalone IIS operation timed out; actual state may be uncertain.");
+                throw new PublisherOperatorException("Standalone IIS operation timed out; actual state may be uncertain.",
+                    "IIS02", OperatorFailureDisposition.EffectsUncertain);
             }
             var result = stdout.GetAwaiter().GetResult().Trim();
             var diagnostic = stderr.GetAwaiter().GetResult();
@@ -59,7 +78,7 @@ internal static class StandalonePowerShell
                     Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_IIS_EXECUTION") == "true" &&
                     Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
                     syntheticDiagnostic(diagnostic);
-                throw new IOException(failureMessage);
+                throw DescribeFailure(resourceName, failureMessage, process.ExitCode, diagnostic);
             }
             return result;
         }

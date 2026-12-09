@@ -43,7 +43,8 @@ public sealed partial class StandaloneWindowsIisTests
             Directory.CreateDirectory(root);
             Directory.CreateDirectory(sourceRoot);
             CreateDifferentialParticipant(originalPath, "ZOld");
-            CreateDifferentialParticipant(nextPath, "ANew");
+            var localTools = PreparePortableNodeFixture(root);
+            CreateDifferentialParticipant(nextPath, "ANew", localTools.NodeDirectory);
             var oldCommit = Git(originalPath, "rev-parse", "HEAD").Trim();
             var newCommit = Git(nextPath, "rev-parse", "HEAD").Trim();
             CreateDifferentialComposition(landingPath, [
@@ -166,7 +167,7 @@ public sealed partial class StandaloneWindowsIisTests
                 confirmation.Add(files.ToArray());
                 foreach (var file in files) File.WriteAllText(file, "{}");
                 return true;
-            }, () => PreparationWorkspaceRegistry.ForFixture(sources));
+            }, () => PreparationWorkspaceRegistry.ForFixture(sources), tools: localTools);
             var diffExecution = new StandaloneExecutionAlgebra(inspected,
                 diffInstaller.Install, diffInstaller.InstallDifferential, diffInstaller.VerifyConservedOnly);
             var outcome = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
@@ -181,6 +182,7 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(2, confirmation.Count);
             Assert.Single(confirmation[1]);
             Assert.Contains("a-new-service", confirmation[1][0]);
+            Assert.Equal("portable-node-and-npm", File.ReadAllText(Path.Combine(root, "a-new-service", "frontend-proof.txt")));
             Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
             Assert.Equal(oldAssemblySha, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(oldAssembly))));
 
@@ -253,20 +255,69 @@ public sealed partial class StandaloneWindowsIisTests
     private sealed record DifferentialParticipant(string Name, string Repository,
         string ProjectPrefix, string Commit);
 
-    private static void CreateDifferentialParticipant(string path, string project)
+    private static PublisherToolchain PreparePortableNodeFixture(string root)
+    {
+        var source = Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_NODE_HOME")
+            ?? throw new InvalidOperationException("Real IIS CI must supply the fixture Node distribution.");
+        PublisherLocalConfiguration.Initialize(root);
+        var folder = Path.Combine(root, ".publisher", "Tools");
+        Directory.CreateDirectory(folder);
+        foreach (var binary in new[] { "node.exe", "npm.cmd" })
+            File.Copy(Path.Combine(source, binary), Path.Combine(folder, binary));
+        var npm = Path.Combine(source, "node_modules", "npm");
+        foreach (var file in Directory.EnumerateFiles(npm, "*", SearchOption.AllDirectories))
+        {
+            var destination = Path.Combine(folder, "node_modules", "npm", Path.GetRelativePath(npm, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
+        File.WriteAllText(PublisherLocalConfiguration.ConfigPath(root), "node-path: '.publisher/Tools'\n");
+        var config = PublisherLocalConfiguration.Read(root);
+        var tools = PublisherToolchain.Resolve(root, config.GitPath, config.NodePath);
+        Assert.Equal(folder, tools.NodeDirectory);
+        return tools;
+    }
+
+    private static void CreateDifferentialParticipant(string path, string project, string? nodeDirectory = null)
     {
         Directory.CreateDirectory(path);
         Git(path, "init", "--quiet");
         Git(path, "config", "user.name", "Standalone CI");
         Git(path, "config", "user.email", "standalone@example.invalid");
-        File.WriteAllText(Path.Combine(path, project + ".Hosting.csproj"), """
+        var frontendTarget = nodeDirectory is null ? "" : """
+            <ItemGroup><Content Include="frontend-proof.txt" CopyToPublishDirectory="Always" /></ItemGroup>
+            <Target Name="BuildPortableFrontend" BeforeTargets="BeforeBuild">
+              <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="node verify-node.cjs" />
+              <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="npm --offline --ignore-scripts=false run verify-portable" />
+            </Target>
+            """;
+        File.WriteAllText(Path.Combine(path, project + ".Hosting.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk.Web">
               <PropertyGroup>
                 <TargetFramework>net10.0</TargetFramework>
                 <ImplicitUsings>enable</ImplicitUsings>
               </PropertyGroup>
+              {{frontendTarget}}
             </Project>
             """);
+        if (nodeDirectory is not null)
+        {
+            File.WriteAllText(Path.Combine(path, "package.json"), """
+                {"name":"publisher-fixture","version":"1.0.0","private":true,
+                "scripts":{"verify-portable":"node verify-node.cjs npm"}}
+                """);
+            File.WriteAllText(Path.Combine(path, "verify-node.cjs"), $"""
+                const path = require('node:path');
+                const fs = require('node:fs');
+                const expected = {{JsonSerializer.Serialize(nodeDirectory)}};
+                const same = (a,b) => typeof a === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+                if (!same(process.execPath, path.join(expected, 'node.exe'))) throw Error('Configured portable Node was not selected');
+                if (process.argv[2] === 'npm') {
+                  if (!same(process.env.npm_execpath, path.join(expected, 'node_modules', 'npm', 'bin', 'npm-cli.js'))) throw Error('Configured portable npm was not selected');
+                  fs.writeFileSync('frontend-proof.txt', 'portable-node-and-npm');
+                }
+                """);
+        }
         File.WriteAllText(Path.Combine(path, "Program.cs"), """
             var builder = WebApplication.CreateBuilder(args);
             var app = builder.Build();

@@ -150,16 +150,39 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
                 new VerifiedCompositionObservation(rootTag, rootCommit, topology, links.ToImmutable(), participantTags.ToImmutable()),
                 configuration);
         }
-        catch { lease.Delete(); throw; }
+        catch (PublisherOperatorException failure) when (failure.Code is "SRC11" or "SRC12")
+        {
+            var warning = "";
+            try { lease.ReleaseMapping(); } catch { warning = " Virtual mapping release could not be verified."; }
+            throw new PublisherOperatorException(failure.Message + " Retained physical workspace: " + lease.PhysicalPath + "." + warning,
+                failure.Code, failure.Disposition);
+        }
+        catch
+        {
+            try { lease.Delete(); } catch { /* never mask the original source failure */ }
+            throw;
+        }
     }
 
     internal static void RequireMaterialized(string directory, Func<string, string[], string> git)
     {
         // Ignore gitlinks here: each nested repository is independently checked
         // immediately after checkout. Do not accept an incomplete working tree.
-        if (git(directory, ["ls-files", "--deleted", "-z"]).Length != 0 ||
-            git(directory, ["diff", "--name-only", "-z", "--ignore-submodules=all", "HEAD", "--"]).Length != 0)
-            throw Invalid("Pinned source checkout contains missing or modified tracked files. Check Windows path materialization.");
+        var deleted = git(directory, ["ls-files", "--deleted", "-z"]);
+        var changed = git(directory, ["diff", "--name-only", "-z", "--ignore-submodules=all", "HEAD", "--"]);
+        if (deleted.Length == 0 && changed.Length == 0) return;
+        var missing = deleted.Length != 0;
+        var entries = (missing ? deleted : changed).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        // File names come from untrusted source trees. Bound and allowlist
+        // their presentation; never echo arbitrary Git output.
+        var paths = entries.Where(p => p.Length is > 0 and <= 512 &&
+            p.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '\\' or '.' or '-' or '_' or ' ') &&
+            !new[] { "github_pat_", "ghp_", "ghs_", "gho_", "ghu_", "ghr_", "password", "secret", "token" }
+                .Any(marker => p.Contains(marker, StringComparison.OrdinalIgnoreCase))).Take(12).ToArray();
+        throw new PublisherOperatorException($"Pinned checkout has {entries.Length} {(missing ? "missing" : "modified")} tracked paths." +
+            (paths.Length == 0 ? "" : " Paths (bounded): " + string.Join(", ", paths) + ".") +
+            " Check Windows path materialization; no preparation is authorized.", missing ? "SRC11" : "SRC12",
+            OperatorFailureDisposition.FailedWithoutProvisioning);
     }
 
     private sealed record Link(string Path, string Url, string Commit);

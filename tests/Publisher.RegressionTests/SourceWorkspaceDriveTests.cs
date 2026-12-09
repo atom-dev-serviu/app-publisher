@@ -59,7 +59,9 @@ public sealed class SourceWorkspaceDriveTests
     [InlineData("", "changed.cs")]
     public void Incomplete_checkout_is_rejected_before_preparation(string deleted, string modified)
     {
-        Assert.Throws<InvalidDataException>(() => TaggedCompositionInspector.RequireMaterialized(
+        var failure = Assert.Throws<PublisherOperatorException>(() => TaggedCompositionInspector.RequireMaterialized(
             "fixture", (_, args) => args[0] == "ls-files" ? deleted : modified));
+        Assert.Equal(deleted.Length != 0 ? "SRC11" : "SRC12", failure.Code);
+        Assert.Contains(deleted.Length != 0 ? deleted : modified, failure.Message);
     }
 }
