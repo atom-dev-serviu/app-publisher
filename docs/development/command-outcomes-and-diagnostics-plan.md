@@ -426,3 +426,5 @@ recovery after configuration/startup, HTTPS residue, init partial recovery,
 direct live-workspace process-tree proof, complete per-ID response and
 acceptance coverage across all legacy profile commands, detailed diagnostic
 retention policy. These cannot be treated as completed by the bounded cases.
+
+Validation follow-up: dab9501 compiled on Ubuntu; 329/330 regressions passed. The previous ordered execution fixture still required cleanup to be the last effect and classified cleanup failure as terminal. Updated the fixture to require post-cleanup health checks and a durable warning, preserving all failure/recovery assertions. Latest integrated CI remains required.
