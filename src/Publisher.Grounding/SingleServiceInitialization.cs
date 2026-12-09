@@ -55,10 +55,11 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             throw new ArgumentNullException(nameof(accepted));
         Revalidate(accepted);
         using var journal = SingleServiceAttemptJournal.Open(accepted);
-        var lease = SourceWorkspaceDrive.Create();
-        var workspace = lease.Directory;
+        SourceWorkspaceDrive? lease = null;
         try
         {
+            lease = SourceWorkspaceDrive.Create();
+            var workspace = lease.Directory;
             Revalidate(accepted);
             journal.Record("PreparationStarted");
             var source = Path.Combine(workspace.FullName, "source");
@@ -70,9 +71,9 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             var artifactDirectory = Path.Combine(workspace.FullName, "published");
             Directory.CreateDirectory(artifactDirectory);
             journal.Record("ArtifactRestoreStarted");
-            RunDotnet(source, "restore", project, "-p:Configuration=Release");
+            RunDotnet(source, accepted.Name, lease.PhysicalPath, "restore", project, "-p:Configuration=Release");
             journal.Record("ArtifactPublishStarted");
-            RunDotnet(source, "publish", project, "-c", "Release", "--no-restore",
+            RunDotnet(source, accepted.Name, lease.PhysicalPath, "publish", project, "-c", "Release", "--no-restore",
                 "-p:EnvironmentName=Staging", "-o", artifactDirectory);
             var initialWebConfig = PrepareOperationalTemplate(accepted, artifactDirectory);
             var observation = ObserveArtifact(artifactDirectory);
@@ -142,15 +143,19 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         }
         catch (Exception error)
         {
-            try { journal.Record("InterventionRequired"); } catch { }
-            // Do not leak secrets through underlying process errors.
-            throw new IOException(
-                $"Standalone service init attempt {journal.Id:D} requires inspection. " +
-                $"Failure category: {error.GetType().Name}. Do not retry or delete IIS state automatically.");
-        }
-        finally
-        {
-            if (Directory.Exists(workspace.FullName)) lease.Delete();
+            // Retain the physical workspace, but release its mapping now when
+            // possible. Cleanup errors must not hide the operation's failure.
+            string? cleanupWarning = null;
+            if (lease is not null)
+                try { lease.ReleaseMapping(); }
+                catch { cleanupWarning = " Owned virtual drive release failed; inspect its mapping before removing it."; }
+            var failure = StandaloneFailure.FromAttempt(error, journal.Id, journal.LastPhase, accepted.Name,
+                journal.ProvisioningRequested, false, journal.JournalPath,
+                journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
+            var retained = lease is not null && Directory.Exists(lease.PhysicalPath) &&
+                StandaloneFailure.Find<PreparationCommandFailedException>(error) is null
+                ? " Retained physical workspace: " + lease.PhysicalPath + "." : "";
+            throw new PublisherOperatorException(failure.Message + retained + cleanupWarning, failure.Code, failure.Disposition);
         }
     }
 
@@ -182,6 +187,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         Git("checkout", "--quiet", "--detach", actualCommit);
         if (Git("rev-parse", "HEAD").Trim() != actualCommit)
             throw new IOException("Gateway checkout did not preserve the tag commit.");
+        TaggedCompositionInspector.RequireMaterialized(source, (_, arguments) => Git(arguments));
     }
 
     private static string DiscoverWebProject(string source)
@@ -197,7 +203,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
                 return xml.Root?.Attribute("Sdk")?.Value == "Microsoft.NET.Sdk.Web";
             }).ToArray();
         if (candidates.Length != 1)
-            throw new InvalidDataException("Service init requires exactly one ASP.NET Core Web SDK project.");
+            throw new PublisherOperatorException($"Service init requires exactly one ASP.NET Core Web SDK project; found {candidates.Length}.", "INI05", OperatorFailureDisposition.FailedWithoutProvisioning);
         var relative = Path.GetRelativePath(source, candidates[0]);
         if (relative.StartsWith("..", StringComparison.Ordinal) ||
             new FileInfo(candidates[0]).Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -205,7 +211,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         return candidates[0];
     }
 
-    private void RunDotnet(string directory, params string[] arguments)
+    private void RunDotnet(string directory, string participant, string physicalWorkspace, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -216,25 +222,14 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
         tools?.ConfigureBuild(start);
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
         nugetCredentials?.Configure(start, arguments[0]);
-        using var process = Process.Start(start) ??
-            throw new IOException("The .NET SDK could not start.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(300_000))
-        {
-            try { process.Kill(entireProcessTree: true); process.WaitForExit(); } catch { }
-            throw new TimeoutException(".NET preparation did not complete.");
-        }
-        _ = stdout.GetAwaiter().GetResult();
-        _ = stderr.GetAwaiter().GetResult();
-        if (process.ExitCode != 0)
-            throw new IOException("The tagged standalone Web project failed .NET preparation.");
+        PreparationProcess.Run(start, arguments[0], participant,
+            Path.GetRelativePath(directory, arguments[1]), physicalWorkspace, 300_000);
     }
 
     internal static string PrepareOperationalTemplate(SingleServiceInitPlan plan, string directory)
     {
         var path = Path.Combine(directory, "web.config");
-        if (!File.Exists(path)) throw new IOException("Published ASP.NET Core service lacks web.config.");
+        if (!File.Exists(path)) throw new PublisherOperatorException("Published ASP.NET Core service lacks web.config.", "INI09", OperatorFailureDisposition.FailedWithoutProvisioning);
         var xml = ReadWebConfig(path);
         var host = xml.Descendants("aspNetCore").SingleOrDefault() ??
             throw new IOException("Published web.config lacks aspNetCore handler.");
@@ -345,18 +340,23 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
         var watch = Stopwatch.StartNew();
+        HttpStatusCode? lastStatus = null;
         while (watch.Elapsed < TimeSpan.FromSeconds(30))
         {
             try
             {
                 using var response = client.GetAsync(plan.HealthAddress).GetAwaiter().GetResult();
-                if (response.StatusCode == HttpStatusCode.OK) return;
+                lastStatus = response.StatusCode;
+                if (lastStatus == HttpStatusCode.OK) return;
             }
             catch (HttpRequestException) { }
             catch (TaskCanceledException) { }
             Thread.Sleep(500);
         }
-        throw new IOException("Standalone service did not reach HTTP 200 at /healthz.");
+        throw new PublisherOperatorException($"Health verification failed for {plan.Name}; endpoint: {plan.HealthAddress}; " +
+            (lastStatus is null ? "no HTTP response was obtained" : $"last observed HTTP status: {(int)lastStatus.Value}") +
+            $"; elapsed {watch.ElapsedMilliseconds} ms; expected HTTP 200.",
+            "INI13", OperatorFailureDisposition.EffectsUncertain);
     }
 
     private static void WriteServiceManifest(SingleServiceInitPlan plan, Guid attempt)

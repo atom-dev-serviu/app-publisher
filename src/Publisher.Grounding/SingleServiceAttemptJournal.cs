@@ -12,6 +12,11 @@ internal sealed class SingleServiceAttemptJournal : IDisposable
     private readonly SingleServiceInitPlan plan;
     private readonly List<(DateTimeOffset At, string Phase)> events = new();
     public Guid Id { get; }
+    public string LastPhase => events.Count == 0 ? "not opened" : events[^1].Phase;
+    public bool ProvisioningRequested => events.Any(e => e.Phase == "ProvisioningStarted");
+    public string JournalPath => filename;
+    public string RecordDiagnostic(PreparationCommandDiagnostic diagnostic) =>
+        StandalonePublicationJournal.WriteDiagnostic(plan.Root.Value, Id, LastPhase, diagnostic);
 
     private SingleServiceAttemptJournal(FileStream gate, string filename,
         SingleServiceInitPlan plan, Guid id)

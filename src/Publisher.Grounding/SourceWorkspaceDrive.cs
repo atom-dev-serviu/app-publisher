@@ -40,7 +40,7 @@ internal sealed class SourceWorkspaceDrive
                     try { lease.RequireMapping(); return lease; }
                     catch { lease.Release(); throw; }
                 }
-                throw new IOException("No free virtual drive is available for source preparation.");
+                throw new PublisherOperatorException("No free virtual drive is available for source preparation. Check occupied drive letters and SUBST availability.", "WKS03", OperatorFailureDisposition.FailedWithoutProvisioning);
             }
         }
         catch { OwnedWorkspace.Delete(physical); throw; }
@@ -50,7 +50,7 @@ internal sealed class SourceWorkspaceDrive
     {
         if (released || (drive is not null &&
             !string.Equals(Mapping(drive), physical.FullName, StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("Owned source workspace virtual drive is no longer mapped to its original directory.");
+            throw new PublisherOperatorException("Owned source workspace virtual drive is no longer mapped to its original directory; no operation on that mapping is authorized.", "WKS05", OperatorFailureDisposition.FailedWithoutProvisioning);
     }
 
     internal void Delete()
@@ -78,6 +78,8 @@ internal sealed class SourceWorkspaceDrive
     {
         try { Release(); } catch { /* never remove an unverified mapping */ }
     }
+
+    internal void ReleaseMapping() => Release();
 
     private void Release()
     {

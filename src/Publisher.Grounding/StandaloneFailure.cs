@@ -31,7 +31,7 @@ internal static class StandaloneFailure
                 "ArtifactPublishStarted" => "APP10",
                 "ProvisioningStarted" => "APP12",
                 "CopyStarted" => "APP14",
-                "ConfigurationHandoffStarted" => "APP18",
+                "ConfigurationHandoffStarted" or "ConfigurationArtifactVerificationStarted" or "ConfigurationWebConfigVerificationStarted" => "APP18",
                 "StartRequested" => "APP19",
                 "AutoStartFinalizationStarted" or "AutoStartFinalized" => "APP23",
                 "ManifestWriting" => "APP25",

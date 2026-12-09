@@ -46,14 +46,14 @@ public sealed class SingleServiceInitTests
     }
 
     [Fact]
-    public void Init_requires_explicit_root_and_port_without_touching_IIS()
+    public void Init_requires_port_from_cli_or_configuration_without_touching_IIS()
     {
         using var output = new StringWriter();
         using var errors = new StringWriter();
         Assert.Equal(2, CommandLine.Run(
-            ["init", "v1.0.0.0-preview.1"],
+            ["init", "v1.0.0.0-preview.1", "--root", @"C:\publisher-nonexistent-fixture"],
             output, errors));
-        Assert.Contains("--root", errors.ToString());
+        Assert.Contains("--first-port", errors.ToString());
     }
 
     [Fact]

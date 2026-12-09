@@ -75,12 +75,12 @@ internal static class GitCommand
             {
                 process.Kill(entireProcessTree: true);
                 process.WaitForExit();
-                throw new TimeoutException($"Git {arguments[0]} timed out.");
+                throw new PublisherOperatorException($"Git {arguments[0]} timed out after 120 seconds.", "SRC14", OperatorFailureDisposition.FailedWithoutProvisioning);
             }
             var diagnostic = stderr.GetAwaiter().GetResult(); // never print or persist raw stderr
             if (process.ExitCode != 0)
-                throw new InvalidOperationException(DescribeFailure(arguments[0], process.ExitCode, diagnostic,
-                    token is not null, useGitCredentialManager));
+                throw new PublisherOperatorException(DescribeFailure(arguments[0], process.ExitCode, diagnostic,
+                    token is not null, useGitCredentialManager), "SRC02", OperatorFailureDisposition.FailedWithoutProvisioning);
             return stdout.GetAwaiter().GetResult();
         }
         finally { OwnedWorkspace.Delete(configDirectory); }
