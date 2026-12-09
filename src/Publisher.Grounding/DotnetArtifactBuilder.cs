@@ -10,7 +10,7 @@ using Publisher.Spaces.Evidence;
 namespace Publisher.Grounding;
 
 public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry, bool generateEnvironmentTemplate = false,
-    NuGetBuildCredentials? nugetCredentials = null)
+    NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null)
 {
     public IO<Unit> Restore(PreparationWorkspace w, CompositionApplication a, DeploymentEnvironment e) => IO.lift(() =>
     {
@@ -116,38 +116,12 @@ public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry,
         var checkout = registry.RequireOwned(workspace);
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = checkout.SourceDirectory,
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        tools?.ConfigureBuild(start);
         foreach (var arg in args) start.ArgumentList.Add(arg);
         // Explicit credentials are needed only for restore. Later commands use --no-restore.
         nugetCredentials?.Configure(start, args[0]);
-        var watch = Stopwatch.StartNew();
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start .NET SDK.");
-        // Drain both streams concurrently without retaining any free-form text.
-        // Extract only recognized build-tool identifiers; raw subprocess output
-        // is untrusted and must never enter a journal or an exception.
-        var stdout = SafeBuildOutputCodes.Drain(process.StandardOutput);
-        var stderr = SafeBuildOutputCodes.Drain(process.StandardError);
-        bool timedOut = !process.WaitForExit(600_000);
-        if (timedOut)
-        {
-            try { process.Kill(entireProcessTree: true); process.WaitForExit(); }
-            catch { /* The exit outcome remains uncertain. */ }
-        }
-        var outCodes = stdout.GetAwaiter().GetResult();
-        var errCodes = stderr.GetAwaiter().GetResult();
-        watch.Stop();
-        var codes = outCodes.Codes.Concat(errCodes.Codes)
-            .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal)
-            .Take(16).ToArray();
-        if (timedOut || process.ExitCode != 0)
-        {
-            // Project is a participant-owned relative project identifier; the
-            // workspace path and arguments are deliberately excluded.
-            throw new PreparationCommandFailedException(new PreparationCommandDiagnostic(
-                args[0], application.Resource.Value, application.Project.Value,
-                timedOut ? null : process.ExitCode, watch.ElapsedMilliseconds,
-                SafeBuildOutputCodes.Failure(args[0], timedOut, codes,
-                    outCodes.HasFrontendFailure || errCodes.HasFrontendFailure), codes));
-        }
+        PreparationProcess.Run(start, args[0], application.Resource.Value, application.Project.Value,
+            checkout.Lease.PhysicalPath, 600_000);
     }
 
     private static void RequireConfined(string root, string path)

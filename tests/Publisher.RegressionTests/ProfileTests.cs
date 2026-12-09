@@ -101,7 +101,8 @@ public sealed class ProfileTests
             Assert.Equal(2, Run("profile", "bind", "landing", other, "app", "Example", "/", "https://example.invalid/", @"C:\Apps\Other", "Pool"));
             Assert.False(File.Exists(Path.Combine(directory, other.ToLowerInvariant() + ".json")));
             error.GetStringBuilder().Clear();
-            Assert.Equal(2, Run("prepare", "landing", "v0.1", other));
+            Assert.Equal(3, Run("prepare", "landing", "v0.1", other));
+            Assert.Contains("PRO01", error.ToString());
             Assert.Contains("environment is not configured", error.ToString());
             error.GetStringBuilder().Clear();
             Assert.Equal(2, Run("plan", "landing", "v0.1", other));

@@ -5,22 +5,23 @@ using Publisher.Spaces.Evidence;
 
 namespace Publisher.Grounding;
 
-public sealed class GitTagReader(string? token = null, bool useGitCredentialManager = false)
+public sealed class GitTagReader(string? token = null, bool useGitCredentialManager = false,
+    PublisherToolchain? tools = null)
 {
     public IO<ImmutableArray<RemoteTagObservation>> Read(RepositoryReference repository) =>
-        IO.lift(() => ReadRemote($"https://github.com/{repository.Value}.git", token, useGitCredentialManager));
+        IO.lift(() => ReadRemote($"https://github.com/{repository.Value}.git", token, useGitCredentialManager, tools));
 
     // Public, credential-free fixture integration; not exposed by the CLI.
     public static ImmutableArray<RemoteTagObservation> ReadLocalRepository(string directory) =>
         ReadRemote(Path.GetFullPath(directory), null, false);
 
-    private static ImmutableArray<RemoteTagObservation> ReadRemote(string remote, string? token, bool useGitCredentialManager)
+    private static ImmutableArray<RemoteTagObservation> ReadRemote(string remote, string? token, bool useGitCredentialManager, PublisherToolchain? tools = null)
     {
         var workspace = OwnedWorkspace.Create("app-publisher-git-");
         try
         {
             return Parse(GitCommand.Run(workspace.FullName, token, !remote.StartsWith("https://", StringComparison.Ordinal),
-                useGitCredentialManager, "ls-remote", "--tags", "--", remote));
+                useGitCredentialManager, tools, "ls-remote", "--tags", "--", remote));
         }
         finally { OwnedWorkspace.Delete(workspace); }
     }

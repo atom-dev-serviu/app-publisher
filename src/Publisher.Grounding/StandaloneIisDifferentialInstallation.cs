@@ -37,7 +37,7 @@ public sealed partial class StandaloneIisInstaller
         using var journal = StandalonePublicationJournal.Open(plan); // Exclusive root lock for the entire attempt.
         var registry = differentialRegistryFactory?.Invoke() ??
             new PreparationWorkspaceRegistry(token: differentialToken,
-                useGitCredentialManager: differentialUseGcm);
+                useGitCredentialManager: differentialUseGcm, tools: differentialTools);
         var newTargets = candidate.Selected.ToArray();
         var retained = candidate.Conserved.ToArray();
         var committed = false;
@@ -74,7 +74,7 @@ public sealed partial class StandaloneIisInstaller
             journal.Record("PinnedSourceAcquired");
 
             var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
-                nugetCredentials: differentialNuGetCredentials);
+                nugetCredentials: differentialNuGetCredentials, tools: differentialTools);
             var prepared = new Dictionary<string, PreparedApplication>(StringComparer.OrdinalIgnoreCase);
             foreach (var target in newTargets)
             {
@@ -99,7 +99,7 @@ public sealed partial class StandaloneIisInstaller
                 var bytes = prepared[target.SiteName].Manifest.Files.Sum(f => (decimal)f.Length);
                 var available = new DriveInfo(Path.GetPathRoot(target.Destination.Value)!).AvailableFreeSpace;
                 if (bytes > available)
-                    throw new IOException("Insufficient free disk capacity for a selected standalone installation.");
+                    throw new PublisherOperatorException($"Insufficient disk capacity for {target.SiteName}: requires at least {bytes} bytes; observed {available} bytes free.", "BLD17");
             }
 
             journal.Record("ProvisioningStarted");
@@ -155,9 +155,8 @@ public sealed partial class StandaloneIisInstaller
             foreach (var target in retained)
                 journal.Record("ConservedVerified", target.SiteName);
 
-            journal.Record("WorkspaceCleanupStarted");
-            registry.DeleteOwnedWorkspaces();
-            journal.Record("WorkspaceCleanupVerified");
+            WorkspaceCleanup.Complete(registry.DeleteOwnedWorkspaces, registry.ReleaseOwnedMappings,
+                phase => journal.Record(phase), workspaceWarning, registry.PhysicalWorkspacePaths);
             VerifyConserved(candidate, originals);
             journal.Record("Succeeded");
 
@@ -177,30 +176,16 @@ public sealed partial class StandaloneIisInstaller
         }
         catch (Exception failure)
         {
-            if (committed)
-                throw new IOException("Differential installation and origin journal succeeded, but verified state ledger write failed. Explicit ledger reconciliation is required; do not rerun the installation.", failure);
-            var phase = journal.LastPhase;
-            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
-            var diagnosticStatus = "";
-            // Do not let a diagnostic write failure mask the original failure.
-            if (failure is PreparationCommandFailedException preparationFailure)
-                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
-                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
-            try { journal.Record("InterventionRequired"); } catch { /* stop; journal uncertainty remains */ }
-            var category = failure switch
-            {
-                PreparationCommandFailedException build => build.Diagnostic.Failure,
-                OperationCanceledException => "OwnerDeclined",
-                TimeoutException => "Timeout",
-                UnauthorizedAccessException => "AccessDenied",
-                IOException => "IOFailure",
-                InvalidDataException => "InvalidData",
-                InvalidOperationException => "InvalidOperation",
-                _ => "UnexpectedFailure"
-            };
-            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
-                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
-                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
+            var mapped = true;
+            try { registry.ReleaseOwnedMappings(); } catch { mapped = false; }
+            var result = StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
+                journal.ProvisioningRequested, committed, journal.JournalPath,
+                journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
+            var paths = registry.PhysicalWorkspacePaths();
+            var message = result.Message +
+                (paths.Length == 0 ? "" : " Owned physical workspace locations: " + string.Join("; ", paths) + ".") +
+                (mapped ? "" : " Warning [WKS08]: release of an owned virtual mapping could not be verified.");
+            throw new PublisherOperatorException(message, result.Code, result.Disposition);
         }
     }
 
@@ -210,12 +195,12 @@ public sealed partial class StandaloneIisInstaller
         var current = new StandaloneIisInspector().Observe(plan).Run();
         if (!current.IsElevated || !current.DotnetSdkAvailable ||
             !current.AspNetCoreModuleAvailable || !current.HostingRuntimeAvailable)
-            throw new IOException("Standalone differential execution requires elevated x64 IIS, ANCM, SDK and ASP.NET Core runtime.");
+            throw HostPrerequisiteFailure(current);
         var refreshed = Require(StandaloneDifferentialCandidate.Transform(new(plan, current)));
         if (refreshed.HasBlocks || !refreshed.RequiresChanges ||
             !refreshed.Decisions.Select(d => (d.Target.SiteName, d.Operation.Value))
                 .SequenceEqual(accepted.Decisions.Select(d => (d.Target.SiteName, d.Operation.Value))))
-            throw new IOException("Standalone installation state changed before the selected publication effects.");
+            throw new PublisherOperatorException("Standalone installation state changed before the selected publication effects. Run a fresh preview.", "APP06");
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(plan.Root.Value);
     }
 

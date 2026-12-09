@@ -472,7 +472,7 @@ public sealed class PlanningTests
                 a => Effect("start:" + a.Application.Resource.Value, "StartRequested", scenario == "start"),
                 a => IO.lift(() =>
                 {
-                    Assert.Contains(Phase(), new[] { "StartRequested", "HealthVerified" });
+                    Assert.Contains(Phase(), new[] { "StartRequested", "HealthVerified", "WorkspaceCleanupVerified", "WorkspaceCleanupWarning" });
                     effects.Add("health:" + a.Application.Resource.Value);
                     if (scenario == "health" || (scenario == "late-health" && effects.Count(e => e.StartsWith("health:")) == 3)) throw new InvalidOperationException("synthetic secret should not appear");
                     return LanguageExt.Prelude.unit;
@@ -492,12 +492,16 @@ public sealed class PlanningTests
                 return;
             }
             var recorded = Success(GetPublicationAttempt.Get(new(id!)).Run(journal)).Attempt;
-            if (scenario == "success")
+            if (scenario is "success" or "cleanup")
             {
                 Assert.True(Success(result).Attempt.Succeeded);
                 Assert.Equal("Succeeded", recorded.LastRecordedPhase);
+                Assert.Equal(scenario == "cleanup", recorded.CleanupUnverified);
                 Assert.Equal(new[] { "preflight", "copy:service-a", "copy:product-b", "configuration", "start:service-a", "health:service-a",
-                    "start:product-b", "health:product-b", "health:service-a", "health:product-b", "cleanup" }, effects);
+                    "start:product-b", "health:product-b", "health:service-a", "health:product-b", "cleanup",
+                    "health:service-a", "health:product-b" }, effects);
+                if (scenario == "cleanup")
+                    Assert.DoesNotContain(recorded.CurrentState.Events, e => e.Kind == PublicationEventKind.WorkspaceCleanupVerified);
             }
             else
             {

@@ -16,25 +16,32 @@ public sealed class ExecuteStandaloneDifferentialInstallation : Feature<
     public interface Algebra : InspectStandaloneDifferentialInstallation.Algebra
     {
         IO<Guid> InstallDifferential(StandaloneDifferentialCandidate candidate);
+        IO<Unit> VerifyConservedOnly(StandaloneDifferentialCandidate candidate);
     }
 
     public sealed record Request(InspectStandaloneDifferentialInstallation.Request Inspection);
 
     public sealed class Response
     {
-        private Response(Guid attemptId) => AttemptId = attemptId;
-        public Guid AttemptId { get; }
+        private Response(Option<Guid> attemptId) => AttemptId = attemptId;
+        public Option<Guid> AttemptId { get; }
+        public bool NoChangesRequired => AttemptId.IsNone;
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern Response NewResponse(Guid attemptId);
+    private static extern Response NewResponse(Option<Guid> attemptId);
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
         from inspected in InspectStandaloneDifferentialInstallation.Get(request.Inspection).RunIO(alg)
-        from admissible in !inspected.Candidate.HasBlocks && inspected.Candidate.RequiresChanges
+        from admissible in !inspected.Candidate.HasBlocks &&
+            (inspected.Candidate.RequiresChanges || inspected.Candidate.AllConserved)
             ? Fin.Succ(unit)
-            : Fin.Fail<Unit>(Error.New("Differential installation has blocked targets or no new application; no mutation is authorized."))
-        from id in alg.InstallDifferential(inspected.Candidate)
+            : Fin.Fail<Unit>(Error.New("Standalone plan blocked: " + string.Join("; ",
+                inspected.Candidate.Decisions.Where(d => d.Operation == DifferentialOperationKind.Block)
+                    .Select(d => d.Target.SiteName + ": " + d.Explanation))))
+        from id in inspected.Candidate.AllConserved
+            ? alg.VerifyConservedOnly(inspected.Candidate).Map(_ => Option<Guid>.None)
+            : alg.InstallDifferential(inspected.Candidate).Map(value => LanguageExt.Prelude.Some(value))
         select NewResponse(id);
 }

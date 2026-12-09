@@ -43,7 +43,8 @@ public sealed partial class StandaloneWindowsIisTests
             Directory.CreateDirectory(root);
             Directory.CreateDirectory(sourceRoot);
             CreateDifferentialParticipant(originalPath, "ZOld");
-            CreateDifferentialParticipant(nextPath, "ANew");
+            var localTools = PreparePortableNodeFixture(root);
+            CreateDifferentialParticipant(nextPath, "ANew", localTools.NodeDirectory);
             var oldCommit = Git(originalPath, "rev-parse", "HEAD").Trim();
             var newCommit = Git(nextPath, "rev-parse", "HEAD").Trim();
             CreateDifferentialComposition(landingPath, [
@@ -128,16 +129,52 @@ public sealed partial class StandaloneWindowsIisTests
             }
             Assert.True(ReconcileStandaloneAttempt.Get(new(next, interruptedId)).Run(recovery).IsFail);
 
+            // Simulate an interrupted HTTP provisioning whose target directory
+            // the owner has explicitly removed. Publisher must not remove it.
+            Guid partialId;
+            using (var partial = StandalonePublicationJournal.Open(preview.Plan))
+            {
+                partialId = partial.Id;
+                partial.Record("PreparationStarted");
+                partial.Record("PinnedSourceAcquired");
+                partial.Record("ArtifactRestoreStarted", "a-new-service");
+                partial.Record("ArtifactBuildStarted", "a-new-service");
+                partial.Record("ArtifactPublishStarted", "a-new-service");
+                partial.Record("ArtifactPrepared", "a-new-service");
+                partial.Record("Prepared");
+                partial.Record("ProvisioningStarted");
+                partial.Record("InterventionRequired");
+            }
+            var partialPath = Path.Combine(root, "a-new-service");
+            Directory.CreateDirectory(partialPath);
+            File.WriteAllText(Path.Combine(partialPath, "owner-evidence.txt"), "fixture");
+            Assert.True(ReconcileStandaloneAttempt.Get(new(next, partialId)).Run(recovery).IsFail);
+            Assert.True(File.Exists(Path.Combine(partialPath, "owner-evidence.txt")));
+            Directory.Delete(partialPath, recursive: true);
+            Assert.Equal(partialId, Ok(ReconcileStandaloneAttempt.Get(new(next, partialId)).Run(recovery)).AttemptId);
+            using (var recovered = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, ".publisher", "attempts",
+                "attempt-" + partialId.ToString("N") + ".json"))))
+            {
+                Assert.True(StandaloneAttemptRecovery.HasValidClosure(recovered.RootElement));
+                Assert.Equal("PublisherPreHandoffHttpResourcesAbsent",
+                    recovered.RootElement.GetProperty("events").EnumerateArray().Last().GetProperty("verification").GetProperty("scope").GetString());
+            }
+            Assert.Equal(firstState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
+            Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
+
             var diffInstaller = new StandaloneIisInstaller(false, files =>
             {
                 confirmation.Add(files.ToArray());
                 foreach (var file in files) File.WriteAllText(file, "{}");
                 return true;
-            }, () => PreparationWorkspaceRegistry.ForFixture(sources));
+            }, () => PreparationWorkspaceRegistry.ForFixture(sources), tools: localTools);
             var diffExecution = new StandaloneExecutionAlgebra(inspected,
-                diffInstaller.Install, diffInstaller.InstallDifferential);
+                diffInstaller.Install, diffInstaller.InstallDifferential, diffInstaller.VerifyConservedOnly);
             var outcome = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
-            Assert.NotEqual(Guid.Empty, outcome.AttemptId);
+            Assert.False(outcome.NoChangesRequired);
+            Assert.True(outcome.AttemptId.IsSome);
+            var newAttemptId = outcome.AttemptId.Match(Some: x => x, None: () => throw new InvalidOperationException("Missing attempt."));
+            Assert.NotEqual(Guid.Empty, newAttemptId);
             var secondState = FileVerifiedInstallationLedger.Read(root);
             Assert.Equal(2, secondState.Participants.Count);
             Assert.NotEqual(firstState.HeadId, secondState.HeadId);
@@ -145,6 +182,7 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(2, confirmation.Count);
             Assert.Single(confirmation[1]);
             Assert.Contains("a-new-service", confirmation[1][0]);
+            Assert.Equal("portable-node-and-npm", File.ReadAllText(Path.Combine(root, "a-new-service", "frontend-proof.txt")));
             Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
             Assert.Equal(oldAssemblySha, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(oldAssembly))));
 
@@ -155,7 +193,7 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(firstPort.Value, new Uri(after.Conserved.Single(t => t.SiteName == oldSite).Address.Value).Port);
             var attemptsRoot = Path.Combine(root, ".publisher", "attempts");
             using var journal = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(attemptsRoot,
-                "attempt-" + outcome.AttemptId.ToString("N") + ".json")));
+                "attempt-" + newAttemptId.ToString("N") + ".json")));
             var events = journal.RootElement.GetProperty("events");
             Assert.Equal("Succeeded", events[events.GetArrayLength() - 1].GetProperty("phase").GetString());
             Assert.Contains(events.EnumerateArray(),
@@ -164,8 +202,33 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.DoesNotContain(events.EnumerateArray(),
                 e => e.GetProperty("phase").GetString() == "CopyStarted" &&
                     e.GetProperty("target").GetString() == oldSite);
-            Assert.True(ExecuteStandaloneDifferentialInstallation.Get(new(next))
-                .Run(diffExecution).IsFail);
+            var attemptsBefore = Directory.GetFiles(attemptsRoot, "attempt-*.json").Length;
+            var noChanges = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
+            Assert.True(noChanges.NoChangesRequired);
+            Assert.True(noChanges.AttemptId.IsNone);
+            Assert.Equal(attemptsBefore, Directory.GetFiles(attemptsRoot, "attempt-*.json").Length);
+            Assert.Equal(secondState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
+            Assert.Equal(2, confirmation.Count);
+
+            // Simulate a lost *latest* ledger append in this synthetic fixture.
+            // The first immutable node and both successful journals remain.
+            var stateDirectory = Path.Combine(root, ".publisher", "states");
+            var nodes = Directory.GetFiles(stateDirectory, "*.current-state.json")
+                .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
+            Assert.Equal(2, nodes.Length);
+            var originalNode = File.ReadAllBytes(nodes[0]);
+            File.Delete(nodes[1]);
+            Assert.True(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution).IsFail);
+            var ledgerRecovery = new StandaloneReconciliationAlgebra(inspected,
+                StandaloneIisInstaller.ReconcileBeforeProvisioning, StandaloneIisInstaller.ReconcileLedger);
+            var repaired = Ok(ReconcileStandaloneLedger.Get(new(next)).Run(ledgerRecovery));
+            Assert.Equal(1, repaired.AddedParticipants);
+            Assert.Equal(originalNode, File.ReadAllBytes(nodes[0]));
+            Assert.Equal(2, FileVerifiedInstallationLedger.Read(root).Participants.Count);
+            Assert.Equal(0, Ok(ReconcileStandaloneLedger.Get(new(next)).Run(ledgerRecovery)).AddedParticipants);
+            Assert.Equal(attemptsBefore, Directory.GetFiles(attemptsRoot, "attempt-*.json").Length);
+            Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
+            Assert.Equal(2, confirmation.Count);
         }
         catch (Exception ex)
         {
@@ -192,20 +255,69 @@ public sealed partial class StandaloneWindowsIisTests
     private sealed record DifferentialParticipant(string Name, string Repository,
         string ProjectPrefix, string Commit);
 
-    private static void CreateDifferentialParticipant(string path, string project)
+    private static PublisherToolchain PreparePortableNodeFixture(string root)
+    {
+        var source = Environment.GetEnvironmentVariable("APP_PUBLISHER_TEST_NODE_HOME")
+            ?? throw new InvalidOperationException("Real IIS CI must supply the fixture Node distribution.");
+        PublisherLocalConfiguration.Initialize(root);
+        var folder = Path.Combine(root, ".publisher", "Tools");
+        Directory.CreateDirectory(folder);
+        foreach (var binary in new[] { "node.exe", "npm.cmd" })
+            File.Copy(Path.Combine(source, binary), Path.Combine(folder, binary));
+        var npm = Path.Combine(source, "node_modules", "npm");
+        foreach (var file in Directory.EnumerateFiles(npm, "*", SearchOption.AllDirectories))
+        {
+            var destination = Path.Combine(folder, "node_modules", "npm", Path.GetRelativePath(npm, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
+        File.WriteAllText(PublisherLocalConfiguration.ConfigPath(root), "node-path: '.publisher/Tools'\n");
+        var config = PublisherLocalConfiguration.Read(root);
+        var tools = PublisherToolchain.Resolve(root, config.GitPath, config.NodePath);
+        Assert.Equal(folder, tools.NodeDirectory);
+        return tools;
+    }
+
+    private static void CreateDifferentialParticipant(string path, string project, string? nodeDirectory = null)
     {
         Directory.CreateDirectory(path);
         Git(path, "init", "--quiet");
         Git(path, "config", "user.name", "Standalone CI");
         Git(path, "config", "user.email", "standalone@example.invalid");
-        File.WriteAllText(Path.Combine(path, project + ".Hosting.csproj"), """
+        var frontendTarget = nodeDirectory is null ? "" : """
+            <ItemGroup><Content Include="frontend-proof.txt" CopyToPublishDirectory="Always" /></ItemGroup>
+            <Target Name="BuildPortableFrontend" BeforeTargets="BeforeBuild">
+              <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="node verify-node.cjs" />
+              <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="npm --offline --ignore-scripts=false run verify-portable" />
+            </Target>
+            """;
+        File.WriteAllText(Path.Combine(path, project + ".Hosting.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk.Web">
               <PropertyGroup>
                 <TargetFramework>net10.0</TargetFramework>
                 <ImplicitUsings>enable</ImplicitUsings>
               </PropertyGroup>
+              {{frontendTarget}}
             </Project>
             """);
+        if (nodeDirectory is not null)
+        {
+            File.WriteAllText(Path.Combine(path, "package.json"), """
+                {"name":"publisher-fixture","version":"1.0.0","private":true,
+                "scripts":{"verify-portable":"node verify-node.cjs npm"}}
+                """);
+            File.WriteAllText(Path.Combine(path, "verify-node.cjs"), $"""
+                const path = require('node:path');
+                const fs = require('node:fs');
+                const expected = {{JsonSerializer.Serialize(nodeDirectory)}};
+                const same = (a,b) => typeof a === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+                if (!same(process.execPath, path.join(expected, 'node.exe'))) throw Error('Configured portable Node was not selected');
+                if (process.argv[2] === 'npm') {
+                  if (!same(process.env.npm_execpath, path.join(expected, 'node_modules', 'npm', 'bin', 'npm-cli.js'))) throw Error('Configured portable npm was not selected');
+                  fs.writeFileSync('frontend-proof.txt', 'portable-node-and-npm');
+                }
+                """);
+        }
         File.WriteAllText(Path.Combine(path, "Program.cs"), """
             var builder = WebApplication.CreateBuilder(args);
             var app = builder.Build();

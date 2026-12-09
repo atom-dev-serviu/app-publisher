@@ -7,7 +7,23 @@ namespace Publisher.Grounding;
 // allowlisted vocabulary of compiler/tool codes and a frontend failure signal.
 public sealed record PreparationCommandDiagnostic(
     string Phase, string Participant, string Project, int? ExitCode,
-    long DurationMilliseconds, string Failure, string[] Codes);
+    long DurationMilliseconds, string Failure, string[] Codes,
+    SafeBuildErrorDetail[]? Details = null, string? PhysicalWorkspace = null)
+{
+    public string ReasonCode => Failure switch
+    {
+        "ProcessStartFailed" => "BLD12",
+        "ProcessTimeout" => "BLD11",
+        "CSharpFailure" => "BLD06",
+        "MSBuildFailure" => "BLD07",
+        "FrontendFailure" => Codes.Any(x => x.StartsWith("TS", StringComparison.Ordinal)) ? "BLD09" : "BLD08",
+        "NuGetFailure" when Codes.Contains("NU1101") || Codes.Contains("NU1102") => "BLD03",
+        "NuGetFailure" when Codes.Contains("NU1605") => "BLD04",
+        "NuGetFailure" when Codes.Contains("NU1301") => "BLD02",
+        "PublishFailed" => "BLD10",
+        _ => "BLD18"
+    };
+}
 
 internal sealed class SafeBuildOutputCodes
 {
@@ -37,13 +53,21 @@ internal sealed class SafeBuildOutputCodes
 
     public string[] Codes => codes.OrderBy(x => x, StringComparer.Ordinal).ToArray();
 
-    public static async Task<SafeBuildOutputCodes> Drain(StreamReader reader)
+    public SafeBuildErrorDetail[] Details { get; private set; } = [];
+
+    public static async Task<SafeBuildOutputCodes> Drain(StreamReader reader, string? sourceRoot = null)
     {
         var result = new SafeBuildOutputCodes();
+        var collector = new SafeBuildErrorCollector(sourceRoot);
         var buffer = new char[4096];
         int read;
         while ((read = await reader.ReadAsync(buffer.AsMemory())) != 0)
+        {
             result.Observe(buffer.AsSpan(0, read));
+            collector.Observe(buffer.AsSpan(0, read));
+        }
+        collector.CompleteLine();
+        result.Details = collector.Details;
         return result;
     }
 
@@ -72,7 +96,16 @@ internal sealed class SafeBuildOutputCodes
 // Only this public exception's fixed-label fields are suitable for displaying
 // to an operator. Its message never reproduces process output.
 public sealed class PreparationCommandFailedException(PreparationCommandDiagnostic diagnostic)
-    : IOException($"Preparation {diagnostic.Phase} failed for {diagnostic.Participant} ({diagnostic.Failure}, exit {diagnostic.ExitCode?.ToString() ?? "unknown"}; codes: {string.Join(", ", diagnostic.Codes)}).")
+    : IOException(Describe(diagnostic))
 {
     public PreparationCommandDiagnostic Diagnostic { get; } = diagnostic;
+
+    private static string Describe(PreparationCommandDiagnostic d)
+    {
+        var lines = (d.Details ?? []).Select(x =>
+            $"{x.Code}{(x.File is null ? "" : $" {x.File}:{x.Line?.ToString() ?? "?"}")}: {x.Description}");
+        return $"Preparation {d.Phase} failed for {d.Participant} ({d.Failure}, exit {d.ExitCode?.ToString() ?? "unknown"}; codes: {string.Join(", ", d.Codes)}; {d.DurationMilliseconds} ms). Project: {d.Project}." +
+            (d.Details is { Length: > 0 } ? Environment.NewLine + string.Join(Environment.NewLine, lines) : "") +
+            (d.PhysicalWorkspace is null ? "" : Environment.NewLine + "Physical workspace: " + d.PhysicalWorkspace);
+    }
 }

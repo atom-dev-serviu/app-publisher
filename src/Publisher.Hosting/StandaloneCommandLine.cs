@@ -15,39 +15,25 @@ internal static class StandaloneCommandLine
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
-        if (args.Length < 7 || args[0] != "install")
-            return Fail("Usage: install NAME TAG ENV --root WINDOWS_PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID].");
-        var options = args.Skip(4).ToArray();
-        bool apply = options.Contains("--apply");
-        var reconcile = options.Where(s => s.StartsWith("--reconcile-attempt=", StringComparison.Ordinal)).ToArray();
-        Guid attempt = Guid.Empty;
-        if (reconcile.Length > 1 || (reconcile.Length == 1 &&
-            (apply || !Guid.TryParse(reconcile[0]["--reconcile-attempt=".Length..], out attempt) ||
-             attempt == Guid.Empty)))
-            return Fail("Reconciliation requires one valid --reconcile-attempt=GUID, without --apply.");
-        var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
-        var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
-        var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
-        if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
-            options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (apply ? 1 : 0) + cert.Length + reconcile.Length ||
-            !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var port))
-            return Fail("Specify --root and --first-port, with optional --apply and HTTPS certificate reference. Authentication is prompted automatically.");
-        var certificate = cert.Length == 0
+        if (args.Length < 4 || args[0] != "install")
+            return Fail("Usage: install NAME TAG ENV [--root PATH] [--first-port PORT] [--git-path PATH] [--node-path PATH] [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID | --reconcile-ledger].");
+        StandaloneLocalOptions local;
+        try { local = StandaloneLocalOptions.Parse(args.Skip(4).ToArray(), true, Directory.GetCurrentDirectory()); }
+        catch (PublisherOperatorException failure) { return Fail($"Rejected [{failure.Code}]: {failure.Message}"); }
+        var apply = local.Apply;
+        var certificate = local.Certificate is null
             ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
-            : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
+            : LocalHttpsCertificateReference.Transform(new(local.Certificate))
                 .Map(c => LanguageExt.Prelude.Some(c));
         var parsed = from repository in ResolveCompositionRepository(args[1])
                      from tag in PublicationTag.Transform(new(args[2]))
                      from environment in DeploymentEnvironment.Transform(new(args[3]))
-                     from destination in WindowsInstallDirectory.Transform(new(root[0]))
-                     from first in LaboratoryPort.Transform(new(port))
+                     from first in LaboratoryPort.Transform(new(local.FirstPort))
                      from https in certificate
-                     select (repository, tag, environment, destination, first, https);
+                     select (repository, tag, environment, destination: local.Root, first, https);
         return parsed.Match(Succ: request =>
         {
+            local.Describe(output);
             // Credentials are entered via the console/stdin and never argv.
             var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
             if (!CommandLine.ValidSecret(token))
@@ -60,31 +46,62 @@ internal static class StandaloneCommandLine
             // registry serviu_private. Restore must authenticate both source names.
             if (apply && !nuget!.TryAddAlias("GitHub", "serviu_private"))
                 return Fail("Could not prepare the private owner NuGet source alias.");
-            string? safeFailure = null;
-            IO<Guid> Capture(IO<Guid> operation) => IO.lift(() =>
+            PublisherOperatorException? safeFailure = null;
+            string stage = "source/plan validation";
+            IO<T> Capture<T>(IO<T> operation, string at, bool effectsPossible = false) => IO.lift(() =>
             {
+                stage = at;
                 try { return operation.Run(); }
-                catch (PublisherOperatorException ex) { safeFailure = ex.Message; throw; }
+                catch (Exception ex)
+                {
+                    safeFailure = FindOperatorFailure(ex) ?? new PublisherOperatorException(
+                        $"{at} failed ({ex.GetType().Name}). " +
+                        (effectsPossible ? "Inspect IIS and the current journal before retry." : "No Publisher deployment effects were requested by this stage."),
+                        "ExecutionFailed", effectsPossible ? OperatorFailureDisposition.EffectsUncertain :
+                            OperatorFailureDisposition.FailedWithoutProvisioning);
+                    throw;
+                }
             });
+            int OperationalFailure(string fallback, bool effectsPossible = false) =>
+                OperatorFailurePresentation.Write(error, safeFailure ?? new PublisherOperatorException(
+                    fallback, "ExecutionFailed", effectsPossible ? OperatorFailureDisposition.EffectsUncertain :
+                        OperatorFailureDisposition.Rejected));
             try
             {
                 var source = new SourceDiscoveryAlgebra(
-                    new GitTagReader(token).Read,
-                    new TaggedCompositionInspector(token).Inspect);
-                var runtime = new StandaloneInspectionAlgebra(source, new StandaloneIisInspector().Observe);
+                    repo => Capture(new GitTagReader(token, tools: local.Tools).Read(repo), "Git tag discovery: " + repo.Value),
+                    version => Capture(new TaggedCompositionInspector(token, tools: local.Tools).Inspect(version), "Pinned source inspection: " + version.Repository.Value));
+                var runtime = new StandaloneInspectionAlgebra(source,
+                    plan => Capture(new StandaloneIisInspector().Observe(plan), "IIS observation"));
                 var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
-                if (reconcile.Length == 1)
+                if (local.ReconcileLedger)
                 {
-                    var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id)));
+                    var recovery = new StandaloneReconciliationAlgebra(runtime,
+                        StandaloneIisInstaller.ReconcileBeforeProvisioning,
+                        candidate => Capture(StandaloneIisInstaller.ReconcileLedger(candidate), "Ledger reconciliation"));
+                    return ReconcileStandaloneLedger.Get(new(inspection)).Run(recovery).Match(
+                        Succ: result =>
+                        {
+                            output.WriteLine(result.AddedParticipants == 0
+                                ? "NoChangesRequired: all requested verified targets already have matching ledger entries."
+                                : $"Succeeded: appended current reconciliation evidence for {result.AddedParticipants} previously unrecorded participants.");
+                            output.WriteLine("No IIS installation, restart, configuration or migration was requested by reconciliation. Historical records were preserved.");
+                            return 0;
+                        },
+                        Fail: _ => OperationalFailure("Ledger reconciliation refused: verify that all requested targets have matching successful provenance."));
+                }
+                if (local.ReconcileAttempt is Guid attempt)
+                {
+                    var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id), "Attempt reconciliation"));
                     return ReconcileStandaloneAttempt.Get(new(inspection, attempt)).Run(recovery).Match(
                         Succ: result =>
                         {
-                            output.WriteLine($"Attempt {result.AttemptId:D} closed without installation. No deployment state was created by recovery.");
+                            output.WriteLine($"Attempt {result.AttemptId:D} closed without an attributed installation. Reconciliation requested no IIS or deployment changes.");
                             output.WriteLine("Run a fresh preview before a separate --apply. Existing installations and source workspaces were not modified.");
                             return 0;
                         },
-                        Fail: _ => Fail(safeFailure ?? "Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state."));
+                        Fail: _ => OperationalFailure("Reconciliation refused: verify exact attempt, pinned source and absent new targets. Only recognized preparation or HTTP pre-handoff history can be closed; configuration/startup and unknown effects require owner investigation."));
                 }
                 if (apply)
                 {
@@ -94,15 +111,25 @@ internal static class StandaloneCommandLine
                         foreach (var setting in settings) output.WriteLine("  " + setting);
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
-                    }, token: token, nugetCredentials: nuget);
-                    var execution = new StandaloneExecutionAlgebra(runtime, plan => Capture(installer.Install(plan)), candidate => Capture(installer.InstallDifferential(candidate)));
+                    }, token: token, nugetCredentials: nuget, tools: local.Tools,
+                        reportWarning: message => error.WriteLine(message));
+                    var execution = new StandaloneExecutionAlgebra(runtime,
+                        plan => Capture(installer.Install(plan), "Initial installation", true),
+                        candidate => Capture(installer.InstallDifferential(candidate), "Differential installation", true),
+                        candidate => Capture(installer.VerifyConservedOnly(candidate), "Conserved target verification"));
                     return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
-                            output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
+                            if (result.NoChangesRequired)
+                                output.WriteLine("NoChangesRequired: all pinned targets were reverified; no installation attempt or ledger delta was created.");
+                            else
+                                output.WriteLine("Succeeded: Standalone installation completed and verified. Attempt: " +
+                                    result.AttemptId.Match(Some: id => id.ToString("D"), None: () => "unavailable"));
                             return 0;
                         },
-                        Fail: e => Fail(safeFailure ?? "Standalone installation did not complete. Inspect the current journal and IIS state."));
+                        Fail: e => safeFailure is null && e.Message.StartsWith("Standalone plan blocked: ", StringComparison.Ordinal)
+                            ? OperatorFailurePresentation.Write(error, new PublisherOperatorException(e.Message, "APP02"))
+                            : OperationalFailure($"Standalone installation rejected during {stage}; run preview for target conditions."));
                 }
                 return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>
@@ -119,19 +146,25 @@ internal static class StandaloneCommandLine
                             return 0;
                         }
                         return candidate.HasBlocks
-                            ? Fail("One or more Standalone resources have unverified origin, incorrect bindings or conflicting targets. No install is authorized.")
+                            ? OperatorFailurePresentation.Write(error, new PublisherOperatorException(
+                                "Preview completed with blocked resources; see the conditions above. No install is authorized.", "APP02"))
                             : 0;
-                    }, Fail: e => Fail("Standalone differential inspection failed: " + e));
+                    }, Fail: _ => OperationalFailure($"Standalone inspection rejected during {stage}; verify the requested tag, composition and target conditions."));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return Fail(reconcile.Length == 1
-                    ? "Standalone reconciliation failed. Do not retry apply until the attempt and IIS state are verified."
-                    : apply
-                    ? "Standalone apply failed. Inspect the durable journal and IIS state before further action."
-                    : "Standalone preview failed. Check Git access, IIS access, paths and host prerequisites.");
+                safeFailure ??= FindOperatorFailure(ex);
+                return OperationalFailure($"Unexpected failure during {stage} ({ex.GetType().Name}). Inspect current evidence before retry.",
+                    apply && stage.Contains("installation", StringComparison.OrdinalIgnoreCase));
             }
         }, Fail: e => Fail(e.ToString()));
+    }
+
+    private static PublisherOperatorException? FindOperatorFailure(Exception failure)
+    {
+        for (Exception? current = failure; current is not null; current = current.InnerException)
+            if (current is PublisherOperatorException curated) return curated;
+        return null;
     }
 
     // Internal deployment convention. NAME must be a bare, lowercase

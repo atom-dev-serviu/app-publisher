@@ -49,6 +49,17 @@ jobs:
         with:
           path: ${{ runner.temp }}/dotnet-hosting-10.0.15-win.exe
           key: standalone-hosting-10.0.15-win-sha512-48dd82516cae
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Locate fixture Node distribution (copied into deployment-local Tools by test)
+        shell: pwsh
+        run: |
+          $source = Split-Path -Parent (Get-Command node.exe).Source
+          foreach ($relative in @('node.exe', 'npm.cmd', 'node_modules/npm/bin/npm-cli.js')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $source $relative) -PathType Leaf)) { throw "Node fixture component missing: $relative" }
+          }
+          "APP_PUBLISHER_TEST_NODE_HOME=$source" >> $env:GITHUB_ENV
       - name: Real IIS Standalone end-to-end installation on disposable Windows runner
         shell: powershell
         run: ./tests/fixtures/Run-StandaloneIis.ps1

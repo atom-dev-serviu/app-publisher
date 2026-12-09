@@ -40,6 +40,7 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
         (CurrentState.Manifest.IisStatusAbsolved && e.Kind == PublicationEventKind.CopyStarted));
     public bool OwnerConfigurationMayHaveChanged => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.ConfigurationHandoffStarted);
     public bool ConfigurationConfirmed => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.ConfigurationConfirmed);
+    public bool CleanupUnverified => CurrentState.Events.Any(e => e.Kind == PublicationEventKind.WorkspaceCleanupWarning);
     public bool FilesPublished => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.FilesPublished;
     public bool Succeeded => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.Succeeded;
     public bool RecoveryVerified => CurrentState.Events.LastOrDefault()?.Kind == PublicationEventKind.RecoveryVerified;
@@ -70,7 +71,7 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
         var order = manifest.Bindings.Topology.StartupOrder.ToArray();
         int copied = 0, healthy = 0;
         bool copyPending = false, startPending = false, startupRequested = false;
-        bool failedBefore = false, recovering = false, terminal = false, cleanupStarted = false, cleanupVerified = false;
+        bool failedBefore = false, recovering = false, terminal = false, cleanupStarted = false, cleanupFinished = false;
         bool handoffStarted = false, configurationConfirmed = false;
         var previousTime = openedAt;
         foreach (var item in history)
@@ -113,9 +114,10 @@ public sealed record PublicationAttempt : DiscreteSpace<PublicationAttempt>,
             else if (kind == PublicationEventKind.WorkspaceCleanupStarted &&
                 (manifest.IisStatusAbsolved ? copied == order.Length && !copyPending : healthy == order.Length && !startPending) && !cleanupStarted)
                 cleanupStarted = true;
-            else if (kind == PublicationEventKind.WorkspaceCleanupVerified && cleanupStarted && !cleanupVerified)
-                cleanupVerified = true;
-            else if (cleanupVerified && (manifest.IisStatusAbsolved ? kind == PublicationEventKind.FilesPublished : kind == PublicationEventKind.Succeeded))
+            else if ((kind == PublicationEventKind.WorkspaceCleanupVerified || kind == PublicationEventKind.WorkspaceCleanupWarning) &&
+                cleanupStarted && !cleanupFinished)
+                cleanupFinished = true;
+            else if (cleanupFinished && (manifest.IisStatusAbsolved ? kind == PublicationEventKind.FilesPublished : kind == PublicationEventKind.Succeeded))
                 terminal = true;
             else return Error.New("Publication event is not admissible in the recorded installation sequence.");
         }

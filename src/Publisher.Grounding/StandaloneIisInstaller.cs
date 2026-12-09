@@ -13,16 +13,64 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
     Action<string>? syntheticIisDiagnostic = null,
-    string? token = null, NuGetBuildCredentials? nugetCredentials = null)
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null,
+    Action<string>? reportWarning = null)
 {
     private readonly bool differentialUseGcm = useGitCredentialManager;
     private readonly string? differentialToken = token;
+    private readonly PublisherToolchain? differentialTools = tools;
     private readonly NuGetBuildCredentials? differentialNuGetCredentials = nugetCredentials;
     private readonly Func<IReadOnlyList<string>, bool> differentialConfigurationHandoff = confirmOwnerConfiguration;
     private readonly Func<PreparationWorkspaceRegistry>? differentialRegistryFactory = createRegistry;
     private readonly Action<string>? differentialIisDiagnostic = syntheticIisDiagnostic;
+    private readonly Action<string>? workspaceWarning = reportWarning;
 
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
+
+    public IO<Unit> VerifyConservedOnly(StandaloneDifferentialCandidate candidate) => IO.lift(() =>
+    {
+        if (!candidate.AllConserved)
+            throw new PublisherOperatorException("No-change verification requires all targets to be conserved.", "APP02");
+        StandalonePublicationJournal.VerifyUnderLock(candidate.Plan, () =>
+        {
+            var baseline = ObserveConservedFiles(candidate.Conserved.ToArray(), candidate.Plan.Environment);
+            VerifyConserved(candidate, baseline);
+            var ledger = FileVerifiedInstallationLedger.Read(candidate.Plan.Root.Value);
+            if (candidate.Conserved.Any(target =>
+                !ledger.Participants.TryGetValue(target.SiteName, out var recorded) ||
+                recorded != ToVerifiedEntry(target)))
+                throw new PublisherOperatorException(
+                    "Conserved IIS resources and origin evidence were observed, but the verified installation ledger is incomplete or different. Reconcile the record; do not reinstall.",
+                    "APP27", OperatorFailureDisposition.RecordIncomplete);
+        });
+        return LanguageExt.Prelude.unit;
+    });
+
+    public static IO<int> ReconcileLedger(StandaloneDifferentialCandidate candidate) => IO.lift(() =>
+    {
+        if (!candidate.AllConserved)
+            throw new PublisherOperatorException("Ledger reconciliation requires every requested target to have verified installed provenance; no deployment is permitted.", "LED01");
+        int added = 0;
+        StandalonePublicationJournal.VerifyUnderLock(candidate.Plan, () =>
+        {
+            var plan = candidate.Plan;
+            var baseline = ObserveConservedFiles(candidate.Conserved.ToArray(), plan.Environment);
+            VerifyConserved(candidate, baseline);
+            try
+            {
+                added = FileVerifiedInstallationLedger.ReconcileMissing(plan.Root.Value,
+                    plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
+                    plan.Composition.Version.TargetObject.Value, candidate.Conserved.Select(ToVerifiedEntry).ToArray());
+            }
+            catch (PublisherOperatorException) { throw; }
+            catch (Exception ex) when (StandaloneAdmission.InvalidEvidence(ex) || ex is UnauthorizedAccessException)
+            {
+                throw new PublisherOperatorException("Ledger could not be read, validated or appended. Inspect the recorded state before retry; the reconciliation did not request IIS changes or startup.",
+                    "LED03", OperatorFailureDisposition.RecordIncomplete);
+            }
+        });
+        return added;
+    });
 
     public static IO<Guid> ReconcileBeforeProvisioning(StandaloneDifferentialCandidate candidate, Guid attemptId) =>
         IO.lift(() => StandalonePublicationJournal.ReconcileBeforeProvisioning(candidate, attemptId,
@@ -42,7 +90,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         RequireCleanCandidate(plan);
         using var journal = StandalonePublicationJournal.Open(plan);
         var registry = createRegistry?.Invoke() ??
-            new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager);
+            new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager, tools: tools);
         var committed = false;
         try
         {
@@ -56,7 +104,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 throw new IOException("Verified source differs from the accepted standalone plan.");
             journal.Record("PinnedSourceAcquired");
             var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
-                nugetCredentials: nugetCredentials);
+                nugetCredentials: nugetCredentials, tools: tools);
             var prepared = new List<PreparedApplication>();
             foreach (var resource in plan.Composition.Topology.StartupOrder)
             {
@@ -131,13 +179,13 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 WriteInstalledManifest(plan, target, journal.Id);
             RequireWrittenManifests(plan, journal.Id);
 
-            journal.Record("WorkspaceCleanupStarted");
-            registry.DeleteOwnedWorkspaces();
-            journal.Record("WorkspaceCleanupVerified");
+            WorkspaceCleanup.Complete(registry.DeleteOwnedWorkspaces, registry.ReleaseOwnedMappings,
+                phase => journal.Record(phase), workspaceWarning, registry.PhysicalWorkspacePaths);
             // This is the commit point for installation evidence. A manifest
             // without this terminal journal event must remain unrecognized.
             journal.Record("Succeeded");
             RequireVerifiedInstallation(plan, journal.Id);
+            foreach (var target in plan.Targets) VerifyHealth(target);
             committed = true;
             FileVerifiedInstallationLedger.Append(plan.Root.Value,
                 plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
@@ -147,32 +195,16 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         }
         catch (Exception failure)
         {
-            if (committed)
-                throw new IOException("Installation completed and origin journal succeeded, but verified state ledger write failed. Reconcile the ledger explicitly; do not rerun the installation.", failure);
-            var phase = journal.LastPhase;
-            var details = failure is PreparationCommandFailedException buildFailure ? buildFailure.Message : "";
-            var diagnosticStatus = "";
-            // Do not let a diagnostic write failure mask the original failure.
-            if (failure is PreparationCommandFailedException preparationFailure)
-                try { journal.RecordDiagnostic(preparationFailure.Diagnostic); diagnosticStatus = " Diagnostic saved for this attempt."; }
-                catch { diagnosticStatus = " Diagnostic persistence failed; use the information shown here."; }
-            try { journal.Record("InterventionRequired"); } catch { /* preserve original uncertainty */ }
-            // Only our own fixed journal phase and the exception type are safe
-            // to report. Raw IIS/build diagnostics can contain secret values.
-            var category = failure switch
-            {
-                PreparationCommandFailedException build => build.Diagnostic.Failure,
-                OperationCanceledException => "OwnerDeclined",
-                TimeoutException => "Timeout",
-                UnauthorizedAccessException => "AccessDenied",
-                IOException => "IOFailure",
-                InvalidDataException => "InvalidData",
-                InvalidOperationException => "InvalidOperation",
-                _ => "UnexpectedFailure"
-            };
-            throw new PublisherOperatorException($"Standalone attempt {journal.Id:D} failed after {phase} ({category}). {details}{diagnosticStatus} " +
-                (journal.ProvisioningRequested ? "External effects may exist; reconcile IIS and disk before retry." :
-                    "No Publisher IIS provisioning was requested; reobserve targets before retry."));
+            var mapped = true;
+            try { registry.ReleaseOwnedMappings(); } catch { mapped = false; }
+            var result = StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
+                journal.ProvisioningRequested, committed, journal.JournalPath,
+                journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
+            var paths = registry.PhysicalWorkspacePaths();
+            var message = result.Message +
+                (paths.Length == 0 ? "" : " Owned physical workspace locations: " + string.Join("; ", paths) + ".") +
+                (mapped ? "" : " Warning [WKS08]: release of an owned virtual mapping could not be verified.");
+            throw new PublisherOperatorException(message, result.Code, result.Disposition);
         }
     }
 
@@ -186,15 +218,27 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     private static T Require<T>(Fin<T> value) =>
         value.Match(Succ: x => x, Fail: error => throw new InvalidOperationException(error.ToString()));
 
+    private static PublisherOperatorException HostPrerequisiteFailure(Publisher.Spaces.Evidence.StandaloneIisObservation evidence)
+    {
+        var missing = new List<string>();
+        if (!evidence.IsElevated) missing.Add("elevated execution");
+        if (!evidence.IisAvailable) missing.Add("local IIS");
+        if (!evidence.DotnetSdkAvailable) missing.Add(".NET SDK");
+        if (!evidence.AspNetCoreModuleAvailable) missing.Add("IIS ASP.NET Core Module V2");
+        if (!evidence.HostingRuntimeAvailable) missing.Add("ASP.NET Core 10 runtime");
+        return new PublisherOperatorException("Unverified host prerequisites: " + string.Join(", ", missing) +
+            ". No provisioning is authorized.", "APP11");
+    }
+
     private static void RequireCleanCandidate(StandaloneInstallationPlan plan)
     {
         var observation = new StandaloneIisInspector().Observe(plan).Run();
         if (!observation.IsElevated || !observation.AspNetCoreModuleAvailable ||
             !observation.DotnetSdkAvailable || !observation.HostingRuntimeAvailable)
-            throw new IOException("Standalone installation requires an elevated Windows host with the .NET SDK, ASP.NET Core 10 runtime and IIS ASP.NET Core Module.");
+            throw HostPrerequisiteFailure(observation);
         var match = Require(StandaloneCoincidence.Transform(new(plan, observation)));
         if (!match.AllCreation)
-            throw new IOException("One or more targets are not safe new-creation candidates.");
+            throw new PublisherOperatorException("One or more targets are not safe new-creation candidates. Run a fresh preview for resource-level conflicts.", "APP06");
         VerifiedArtifactMaterializer.RequireUnlinkedDirectory(plan.Root.Value);
     }
 
@@ -303,6 +347,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         using var handler = LoopbackIisInstallation.CreateHealthHandler(target.HealthAddress);
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
         var watch = Stopwatch.StartNew();
+        HttpStatusCode? lastStatus = null;
         while (watch.Elapsed < TimeSpan.FromSeconds(75))
         {
             try
@@ -312,13 +357,17 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
                 using var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
                     .GetAwaiter().GetResult();
-                if (response.StatusCode == HttpStatusCode.OK) return;
+                lastStatus = response.StatusCode;
+                if (lastStatus == HttpStatusCode.OK) return;
             }
             catch (HttpRequestException) { }
             catch (TaskCanceledException) { }
             Thread.Sleep(500);
         }
-        throw new IOException("A Hosting application did not pass HTTP 200 health verification.");
+        throw new PublisherOperatorException($"Health verification failed for {target.SiteName}; endpoint: {target.HealthAddress}; " +
+            (lastStatus is null ? "no HTTP response was obtained" : $"last observed HTTP status: {(int)lastStatus.Value}") +
+            $"; elapsed {watch.ElapsedMilliseconds} ms; expected HTTP 200.",
+            lastStatus is null ? "APP22" : "APP21", OperatorFailureDisposition.FailedWithoutProvisioning);
     }
 
     private static void WriteInstalledManifest(StandaloneInstallationPlan plan,

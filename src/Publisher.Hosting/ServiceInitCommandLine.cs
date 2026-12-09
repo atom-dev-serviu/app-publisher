@@ -10,28 +10,20 @@ internal static class ServiceInitCommandLine
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
-        const string usage = "Usage: init TAG --root WINDOWS_PATH --first-port PORT [--apply].";
-        if (args.Length < 6 || args[0] != "init") return Fail(usage);
-        var options = args.Skip(2).ToArray();
-        var roots = options.Where((x, i) => i > 0 && options[i - 1] == "--root").ToArray();
-        var ports = options.Where((x, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
-        var apply = options.Contains("--apply");
-        if (roots.Length != 1 || ports.Length != 1 ||
-            options.Count(x => x == "--root") != 1 ||
-            options.Count(x => x == "--first-port") != 1 ||
-            options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (apply ? 1 : 0) ||
-            !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var firstPort))
-            return Fail(usage);
+        const string usage = "Usage: init TAG [--root PATH] [--first-port PORT] [--git-path PATH] [--node-path PATH] [--apply].";
+        if (args.Length < 2 || args[0] != "init") return Fail(usage);
+        StandaloneLocalOptions local;
+        try { local = StandaloneLocalOptions.Parse(args.Skip(2).ToArray(), false, Directory.GetCurrentDirectory()); }
+        catch (PublisherOperatorException failure) { return Fail($"Rejected [{failure.Code}]: {failure.Message}"); }
+        var apply = local.Apply;
         var parsed = from repository in RepositoryReference.Transform(
                          new("atom-dev-serviu/api-gateway-security"))
                      from tag in PublicationTag.Transform(new(args[1]))
-                     from root in WindowsInstallDirectory.Transform(new(roots[0]))
-                     from seed in LaboratoryPort.Transform(new(firstPort))
-                     select (repository, tag, root, seed);
+                     from seed in LaboratoryPort.Transform(new(local.FirstPort))
+                     select (repository, tag, root: local.Root, seed);
         return parsed.Match(Succ: requested =>
         {
+            local.Describe(output);
             var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
             if (!CommandLine.ValidSecret(token))
                 return Fail("A nonempty GitHub fine-grained PAT is required.");
@@ -42,7 +34,7 @@ internal static class ServiceInitCommandLine
             string stage = "Git tag discovery";
             try
             {
-                var reader = new GitTagReader(token);
+                var reader = new GitTagReader(token, tools: local.Tools);
                 var observed = reader.Read(requested.repository).Run();
                 stage = "tag resolution";
                 var version = ResolvedPublicationTag.Transform(new(
@@ -50,7 +42,8 @@ internal static class ServiceInitCommandLine
                     .Match(Succ: x => x, Fail: e =>
                         throw new InvalidOperationException(e.ToString()));
                 stage = "IIS target/port inspection";
-                var installer = new SingleServiceInitialization(token: token, nugetCredentials: nuget);
+                var installer = new SingleServiceInitialization(token: token, nugetCredentials: nuget, tools: local.Tools,
+                    reportWarning: message => error.WriteLine(message));
                 var candidate = installer.Inspect(version, requested.root, requested.seed, phase => stage = phase);
                 output.WriteLine($"Verified single-service source: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
                 output.WriteLine($"{candidate.Name}\t{candidate.Destination}\t{candidate.Address}\tInstall");
@@ -70,6 +63,10 @@ internal static class ServiceInitCommandLine
                 });
                 output.WriteLine($"Single-service initialization completed. Attempt: {attempt:D}");
                 return 0;
+            }
+            catch (PublisherOperatorException failure)
+            {
+                return OperatorFailurePresentation.Write(error, failure);
             }
             catch (Exception ex)
             {

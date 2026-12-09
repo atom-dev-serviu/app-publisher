@@ -12,6 +12,11 @@ internal sealed class SingleServiceAttemptJournal : IDisposable
     private readonly SingleServiceInitPlan plan;
     private readonly List<(DateTimeOffset At, string Phase)> events = new();
     public Guid Id { get; }
+    public string LastPhase => events.Count == 0 ? "not opened" : events[^1].Phase;
+    public bool ProvisioningRequested => events.Any(e => e.Phase == "ProvisioningStarted");
+    public string JournalPath => filename;
+    public string RecordDiagnostic(PreparationCommandDiagnostic diagnostic) =>
+        StandalonePublicationJournal.WriteDiagnostic(plan.Root.Value, Id, LastPhase, diagnostic);
 
     private SingleServiceAttemptJournal(FileStream gate, string filename,
         SingleServiceInitPlan plan, Guid id)
@@ -24,42 +29,10 @@ internal sealed class SingleServiceAttemptJournal : IDisposable
 
     public static SingleServiceAttemptJournal Open(SingleServiceInitPlan plan)
     {
-        VerifiedArtifactMaterializer.RequireUnlinkedDirectory(plan.Root.Value);
-        var owner = Path.Combine(plan.Root.Value, ".publisher");
-        PrivateJournalDirectory.Ensure(owner, create: true);
-        var directory = Path.Combine(owner, "attempts");
-        PrivateJournalDirectory.Ensure(directory, create: true);
-        var gatePath = Path.Combine(directory, ".apply.lock");
-        if (File.Exists(gatePath) &&
-            (File.GetAttributes(gatePath) & FileAttributes.ReparsePoint) != 0)
-            throw new IOException("Publication lock is linked.");
-        var gate = new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var (gate, directory) = StandalonePublicationJournal.AcquireGate(plan.Root.Value, create: true);
         try
         {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
-            {
-                if (Path.GetFileName(entry).Equals(".apply.lock", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var name = Path.GetFileName(entry);
-                if (!name.StartsWith("attempt-", StringComparison.Ordinal) ||
-                    !name.EndsWith(".json", StringComparison.Ordinal) ||
-                    name.Length != "attempt-".Length + 32 + ".json".Length ||
-                    !name.AsSpan("attempt-".Length, 32).ToString().All(Uri.IsHexDigit) ||
-                    !File.Exists(entry) ||
-                    (File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Unknown or incomplete publication attempt entry.");
-                using var document = JsonDocument.Parse(File.ReadAllBytes(entry));
-                var state = document.RootElement;
-                if (!state.TryGetProperty("schemaVersion", out var schema) ||
-                    schema.GetInt32() != 1 ||
-                    !state.TryGetProperty("events", out var events) ||
-                    events.ValueKind != JsonValueKind.Array ||
-                    events.GetArrayLength() == 0 ||
-                    (events[events.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
-                     !StandaloneAttemptRecovery.HasValidClosure(state)))
-                    if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, entry, plan.Root.Value))
-                        throw new PublisherOperatorException($"Unresolved prior publication attempt {Path.GetFileName(entry)} blocks service init.");
-            }
+            StandalonePublicationJournal.RequireAdmission(plan.Root.Value, directory, StandaloneAdmission.Scope(plan));
             var id = Guid.NewGuid();
             var journal = new SingleServiceAttemptJournal(gate,
                 Path.Combine(directory, "attempt-" + id.ToString("N") + ".json"), plan, id);
@@ -98,6 +71,8 @@ internal sealed class SingleServiceAttemptJournal : IDisposable
                     writer.WriteString("version", plan.Version.Tag.Value);
                     writer.WriteString("commit", plan.Version.TargetObject.Value);
                     writer.WriteString("directory", plan.Destination);
+                    writer.WriteString("pool", plan.Name);
+                    writer.WriteNumber("port", plan.Port);
                     writer.WriteEndObject();
                     writer.WriteEndArray();
                     writer.WriteStartArray("events");
