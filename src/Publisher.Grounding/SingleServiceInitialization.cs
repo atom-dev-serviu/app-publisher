@@ -14,7 +14,8 @@ namespace Publisher.Grounding;
 // Standalone single-owner IIS installation. Does not infer an Aspire Composition.
 // This path provisions exactly one HTTP loopback site, without DNS/TLS bindings.
 public sealed class SingleServiceInitialization(bool useGitCredentialManager = false,
-    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null)
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null,
+    Action<string>? reportWarning = null)
 {
     internal static bool IsGateway(ResolvedPublicationTag version) =>
         version.Repository.Value is "atom-dev-serviu/api-gateway-security" or
@@ -135,9 +136,9 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             RequireHealth(accepted);
             journal.Record("ManifestWriting");
             WriteServiceManifest(accepted, journal.Id);
-            journal.Record("WorkspaceCleanupStarted");
-            lease.Delete();
-            journal.Record("WorkspaceCleanupVerified");
+            WorkspaceCleanup.Complete(lease.Delete, lease.ReleaseMapping,
+                journal.Record, reportWarning, () => [lease.PhysicalPath]);
+            RequireHealth(accepted);
             journal.Record("Succeeded");
             return journal.Id;
         }

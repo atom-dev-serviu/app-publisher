@@ -21,7 +21,7 @@ public static class StandaloneHistory
         "ConfigurationArtifactVerified", "ConfigurationWebConfigVerificationStarted",
         "ConfigurationWebConfigVerified", "ConfigurationConfirmed", "StartRequested", "HealthVerified",
         "AutoStartFinalizationStarted", "AutoStartFinalized", "AutoStartVerified",
-        "ManifestWriting", "ConservedVerified", "WorkspaceCleanupStarted", "WorkspaceCleanupVerified",
+        "ManifestWriting", "ConservedVerified", "WorkspaceCleanupStarted", "WorkspaceCleanupVerified", "WorkspaceCleanupWarning",
         "Succeeded", "InterventionRequired", "ClosedWithoutInstallation"
     };
 

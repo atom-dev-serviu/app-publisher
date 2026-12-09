@@ -47,6 +47,8 @@ internal static class StandaloneHistoryCommandLine
                 if (id != Guid.Empty)
                     foreach (var e in attempt.Events)
                         output.WriteLine($"{e.At:O}\t{e.Phase}\t{e.Target ?? "-"}");
+                if (attempt.Events.Any(e => e.Phase == "WorkspaceCleanupWarning"))
+                    output.WriteLine("Warning [APP28]: workspace cleanup was not verified in this attempt.");
                 output.WriteLine("Diagnostic file: " + (attempt.DiagnosticFile ?? "not recorded"));
             }
             return 0; // Successfully observing a failed attempt is a successful query.

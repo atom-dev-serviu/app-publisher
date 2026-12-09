@@ -65,6 +65,18 @@ public sealed class PreparationWorkspaceRegistry
         owned.Remove(workspace.Id.Value);
     }
 
+    internal string[] PhysicalWorkspacePaths() => owned.Values
+        .Select(checkout => checkout.Lease.PhysicalPath).ToArray();
+
+    internal void ReleaseOwnedMappings()
+    {
+        var failed = false;
+        foreach (var checkout in owned.Values)
+            try { checkout.Lease.ReleaseMapping(); }
+            catch { failed = true; }
+        if (failed) throw new IOException("One or more owned virtual mappings could not be released.");
+    }
+
     // Explicit cleanup of only the workspaces created by this instance.
     public void DeleteOwnedWorkspaces()
     {

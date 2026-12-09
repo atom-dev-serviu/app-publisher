@@ -321,3 +321,51 @@ a deployment-root configuration implicitly.
 - Profile prepare/stage/differential preparation present physical retained workspace/artifact paths instead of ephemeral drive paths.
 - Evidence: 03a4612 failed build in both CI jobs; subsequent 8eef040 compiled on Ubuntu and ran 299 regression tests, 298 passed; FM009 rejected nullable attempt identity. Replaced with Option<Guid> in the subsequent increment. Final integrated Windows/Ubuntu CI still required.
 - Remaining: complete profile-based diagnostic propagation and no-op differential preparation, explicit reconciliation of partial/unknown effects and ledger, cleanup warning semantics and safe abandoned mapping recovery, full per-scenario matrix coverage. No production deployment is authorized.
+
+### Realization increment — profile preparation, ledger and cleanup
+
+The Windows/IIS and Ubuntu integrated run 48219244981 for fc7b383 passed.
+This is the last fully verified baseline before this increment.
+
+- Profile commands prepare, prepare-diff, stage and the preparation phase of
+  publish preserve curated Git/build errors across Eff. Unclassified external
+  errors do not expose raw messages. Failed differential preparation retains
+  evidence when an external preparation failure is captured. Full profile
+  publication/recovery response classification remains separate.
+- StageDifferentialPreparation returns an explicit optional artifact stage:
+  when all participants are conserved, repeat the read-only observations and
+  require the same complete candidate. No acquisition or artifact construction
+  is performed; prepare-diff returns NoChangesRequired. The lower-level
+  PrepareDifferentialComposition still requires nonempty selected work.
+- Explicit Standalone `install NAME TAG ENV --reconcile-ledger` (mutually
+  exclusive with apply and attempt reconciliation). Reacquire pinned source,
+  require all targets conserved, recheck provenance, health and file stability
+  under the exclusive root lock. Append only missing current verified entries;
+  refuse conflicting site, port, pool or directory records or a broken chain.
+  No new installation attempt, IIS mutation, appsettings change, or restart.
+  Repeating an already satisfied reconciliation creates no ledger node.
+  LED01 = inadmissible requested targets; LED02 = contradictory ledger resource;
+  LED03 = ledger unavailable/invalid or append failed (inspect before retry).
+  New delta operation Reconciled distinguishes present-day reobservation from
+  original installation. Older binaries do not understand this new operation:
+  do not mix old readers with a ledger on which this explicit action was used.
+  No previous nodes are rewritten. This is not a way to reconstruct missing
+  historical events or restore deleted participants.
+- Workspace cleanup errors after preparation/publication are distinguishable:
+  Standalone and init record WorkspaceCleanupWarning instead of pretending
+  cleanup was verified; release owned mappings where possible, report physical
+  locations, continue final operational verification. Warning persistence
+  remains mandatory. A failed final verification still fails the operation.
+  On failed attempts release only owned mappings and preserve physical evidence.
+
+Outstanding: reconciliation of partial/unknown provisioning and startup
+effects, read-only identification and safe recovery of abandoned SUBST mappings,
+profile publication outcomes, finer-grained source/host and per-command
+diagnostics, explicit retained diagnostic policy, portable Node real build.
+Do not auto-delete unknown workspaces, rewrite corrupt ledger chains, or
+infer rollback of application/SQL effects.
+
+The intermediate f043ffe CI failed compilation because Hosting referenced
+an internal Grounding type; subsequent commit 3d0ea5d exposes the curated
+reason through the public diagnostic and confines exception traversal to
+Hosting. Integrated tests for the latest increment must still be checked.

@@ -13,7 +13,8 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
     Action<string>? syntheticIisDiagnostic = null,
-    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null)
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null,
+    Action<string>? reportWarning = null)
 {
     private readonly bool differentialUseGcm = useGitCredentialManager;
     private readonly string? differentialToken = token;
@@ -22,6 +23,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     private readonly Func<IReadOnlyList<string>, bool> differentialConfigurationHandoff = confirmOwnerConfiguration;
     private readonly Func<PreparationWorkspaceRegistry>? differentialRegistryFactory = createRegistry;
     private readonly Action<string>? differentialIisDiagnostic = syntheticIisDiagnostic;
+    private readonly Action<string>? workspaceWarning = reportWarning;
 
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
@@ -177,13 +179,13 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 WriteInstalledManifest(plan, target, journal.Id);
             RequireWrittenManifests(plan, journal.Id);
 
-            journal.Record("WorkspaceCleanupStarted");
-            registry.DeleteOwnedWorkspaces();
-            journal.Record("WorkspaceCleanupVerified");
+            WorkspaceCleanup.Complete(registry.DeleteOwnedWorkspaces, registry.ReleaseOwnedMappings,
+                phase => journal.Record(phase), workspaceWarning, registry.PhysicalWorkspacePaths);
             // This is the commit point for installation evidence. A manifest
             // without this terminal journal event must remain unrecognized.
             journal.Record("Succeeded");
             RequireVerifiedInstallation(plan, journal.Id);
+            foreach (var target in plan.Targets) VerifyHealth(target);
             committed = true;
             FileVerifiedInstallationLedger.Append(plan.Root.Value,
                 plan.Composition.Version.Repository.Value, plan.Composition.Version.Tag.Value,
@@ -193,9 +195,16 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         }
         catch (Exception failure)
         {
-            throw StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
+            var mapped = true;
+            try { registry.ReleaseOwnedMappings(); } catch { mapped = false; }
+            var result = StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
                 journal.ProvisioningRequested, committed, journal.JournalPath,
                 journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
+            var paths = registry.PhysicalWorkspacePaths();
+            var message = result.Message +
+                (paths.Length == 0 ? "" : " Owned physical workspace locations: " + string.Join("; ", paths) + ".") +
+                (mapped ? "" : " Warning [WKS08]: release of an owned virtual mapping could not be verified.");
+            throw new PublisherOperatorException(message, result.Code, result.Disposition);
         }
     }
 

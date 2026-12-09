@@ -42,7 +42,8 @@ internal static class ServiceInitCommandLine
                     .Match(Succ: x => x, Fail: e =>
                         throw new InvalidOperationException(e.ToString()));
                 stage = "IIS target/port inspection";
-                var installer = new SingleServiceInitialization(token: token, nugetCredentials: nuget, tools: local.Tools);
+                var installer = new SingleServiceInitialization(token: token, nugetCredentials: nuget, tools: local.Tools,
+                    reportWarning: message => error.WriteLine(message));
                 var candidate = installer.Inspect(version, requested.root, requested.seed, phase => stage = phase);
                 output.WriteLine($"Verified single-service source: {version.Repository.Value} {version.Tag.Value} {version.TargetObject.Value}");
                 output.WriteLine($"{candidate.Name}\t{candidate.Destination}\t{candidate.Address}\tInstall");

@@ -155,9 +155,8 @@ public sealed partial class StandaloneIisInstaller
             foreach (var target in retained)
                 journal.Record("ConservedVerified", target.SiteName);
 
-            journal.Record("WorkspaceCleanupStarted");
-            registry.DeleteOwnedWorkspaces();
-            journal.Record("WorkspaceCleanupVerified");
+            WorkspaceCleanup.Complete(registry.DeleteOwnedWorkspaces, registry.ReleaseOwnedMappings,
+                phase => journal.Record(phase), workspaceWarning, registry.PhysicalWorkspacePaths);
             VerifyConserved(candidate, originals);
             journal.Record("Succeeded");
 
@@ -177,9 +176,16 @@ public sealed partial class StandaloneIisInstaller
         }
         catch (Exception failure)
         {
-            throw StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
+            var mapped = true;
+            try { registry.ReleaseOwnedMappings(); } catch { mapped = false; }
+            var result = StandaloneFailure.FromAttempt(failure, journal.Id, journal.LastPhase, journal.LastTarget,
                 journal.ProvisioningRequested, committed, journal.JournalPath,
                 journal.RecordDiagnostic, () => journal.Record("InterventionRequired"));
+            var paths = registry.PhysicalWorkspacePaths();
+            var message = result.Message +
+                (paths.Length == 0 ? "" : " Owned physical workspace locations: " + string.Join("; ", paths) + ".") +
+                (mapped ? "" : " Warning [WKS08]: release of an owned virtual mapping could not be verified.");
+            throw new PublisherOperatorException(message, result.Code, result.Disposition);
         }
     }
 

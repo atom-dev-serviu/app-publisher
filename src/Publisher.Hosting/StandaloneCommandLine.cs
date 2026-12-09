@@ -111,7 +111,8 @@ internal static class StandaloneCommandLine
                         foreach (var setting in settings) output.WriteLine("  " + setting);
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
-                    }, token: token, nugetCredentials: nuget, tools: local.Tools);
+                    }, token: token, nugetCredentials: nuget, tools: local.Tools,
+                        reportWarning: message => error.WriteLine(message));
                     var execution = new StandaloneExecutionAlgebra(runtime,
                         plan => Capture(installer.Install(plan), "Initial installation", true),
                         candidate => Capture(installer.InstallDifferential(candidate), "Differential installation", true),
