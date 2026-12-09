@@ -10,6 +10,7 @@ internal static class OperatorFailurePresentation
         {
             OperatorFailureDisposition.Rejected => ("Rejected", 3),
             OperatorFailureDisposition.FailedWithoutProvisioning => ("Failed", 4),
+            OperatorFailureDisposition.FailedWithKnownEffects => ("Failed", 5),
             OperatorFailureDisposition.EffectsUncertain => ("Uncertain", 7),
             OperatorFailureDisposition.Cancelled => ("Cancelled", 6),
             OperatorFailureDisposition.RecordIncomplete => ("PartiallyCompleted", 8),

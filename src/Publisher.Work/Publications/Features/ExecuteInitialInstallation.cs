@@ -35,12 +35,30 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
 
     public static Eff<Algebra, Response> Get(Request request) =>
         from alg in runtime<Algebra>()
-        from _ in alg.Revalidate(request.Stage)
-        from opened in OpenPublicationAttempt.Get(new(request.Stage)).RunIO(alg)
-        // One deferred boundary handles errors across multiple effects. Journal
-        // write failures deliberately bypass automatic recovery.
-        from result in IO.lift(() => Execute(request.Stage, opened.Attempt, alg))
+        // One deferred boundary interprets admission and execution failures.
+        // Journal write failures deliberately bypass automatic recovery.
+        from result in IO.lift(() => AdmitAndExecute(request.Stage, alg))
         select result;
+
+    private static Fin<Response> AdmitAndExecute(StagedInitialInstallation stage, Algebra alg)
+    {
+        try { alg.Revalidate(stage).Run(); }
+        catch (Exception)
+        {
+            return Error.New(InitialPublicationFailures.RevalidationRejected,
+                "Publication preconditions no longer hold or could not be verified. No deployment was requested; run a fresh stage.");
+        }
+        Fin<OpenPublicationAttempt.Response> opened;
+        try { opened = OpenPublicationAttempt.Get(new(stage)).Run(alg); }
+        catch (Exception)
+        {
+            return Error.New(InitialPublicationFailures.AdmissionRejected,
+                "Publication journal admission could not be verified. No deployment was requested; inspect recorded attempts.");
+        }
+        return opened.Match(Succ: value => Execute(stage, value.Attempt, alg),
+            Fail: _ => Fin.Fail<Response>(Error.New(InitialPublicationFailures.AdmissionRejected,
+                "Publication attempt could not be exclusively registered. No deployment was requested; inspect recorded attempts.")));
+    }
 
     private static Fin<Response> Execute(StagedInitialInstallation stage, PublicationAttempt attempt, Algebra alg)
     {
@@ -104,15 +122,26 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
             }
             CheckCancellation();
             Record(PublicationEventKind.WorkspaceCleanupStarted, Option<ApplicationResourceReference>.None);
-            alg.CleanupWorkspace(stage.Preparation.Workspace).Run();
-            Record(PublicationEventKind.WorkspaceCleanupVerified, Option<ApplicationResourceReference>.None);
+            bool cleaned;
+            try { alg.CleanupWorkspace(stage.Preparation.Workspace).Run(); cleaned = true; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { cleaned = false; }
+            Record(cleaned ? PublicationEventKind.WorkspaceCleanupVerified : PublicationEventKind.WorkspaceCleanupWarning,
+                Option<ApplicationResourceReference>.None);
+            if (!stage.Plan.IisStatusAbsolved)
+                foreach (var app in stage.Plan.Applications)
+                {
+                    CheckCancellation();
+                    alg.VerifyHealth(app).Run();
+                }
             Record(stage.Plan.IisStatusAbsolved ? PublicationEventKind.FilesPublished : PublicationEventKind.Succeeded,
                 Option<ApplicationResourceReference>.None);
             return NewResponse(attempt);
         }
         catch (JournalFailure)
         {
-            return Error.New($"Publication {id.Value:D}: journal write failed or its result is uncertain; stop and reconcile. No further installation or recovery effects were attempted.");
+            return Error.New(InitialPublicationFailures.JournalUncertain,
+                $"Publication {id.Value:D}: journal write failed or its result is uncertain; stop and reconcile. No further installation or recovery effects were attempted.");
         }
         catch (Exception error)
         {
@@ -124,7 +153,13 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
                 if (recoveryBlocked)
                 {
                     Record(PublicationEventKind.InterventionRequired, Option<ApplicationResourceReference>.None);
-                    return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after owner configuration handoff, possible startup or unverified IIS copy intent (last phase: {lastPhase}); explicit intervention required. No automatic recovery.");
+                    var possibleStartup = attempt.StartupMayHaveOccurred;
+                    var code = possibleStartup
+                        ? cancelled ? InitialPublicationFailures.CancelledWithPossibleStartup : InitialPublicationFailures.StartupMayHaveOccurred
+                        : cancelled ? InitialPublicationFailures.CancelledAfterHandoff : InitialPublicationFailures.HandoffRequiresIntervention;
+                    return Error.New(code, $"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} after " +
+                        (possibleStartup ? "possible startup or unverified IIS copy intent" : "owner configuration handoff") +
+                        $" (last phase: {lastPhase}); explicit intervention required. No automatic recovery or database rollback.");
                 }
                 Record(cancelled ? PublicationEventKind.CancelledBeforeStartup : PublicationEventKind.FailedBeforeStartup,
                     Option<ApplicationResourceReference>.None);
@@ -133,14 +168,17 @@ public sealed class ExecuteInitialInstallation : Feature<ExecuteInitialInstallat
                 catch (Exception)
                 {
                     Record(PublicationEventKind.InterventionRequired, Option<ApplicationResourceReference>.None);
-                    return Error.New($"Publication {id.Value:D}: pre-start recovery could not be verified; explicit intervention required.");
+                    return Error.New(InitialPublicationFailures.RecoveryUncertain,
+                        $"Publication {id.Value:D}: pre-start recovery could not be verified; explicit intervention required.");
                 }
                 Record(PublicationEventKind.RecoveryVerified, Option<ApplicationResourceReference>.None);
-                return Error.New($"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} before startup (last phase: {lastPhase}); bounded recovery verified. Publication did not succeed.");
+                return Error.New(cancelled ? InitialPublicationFailures.CancelledAndRecovered : InitialPublicationFailures.PreviousStateRestored,
+                    $"Publication {id.Value:D}: {(cancelled ? "cancelled" : "failed")} before startup (last phase: {lastPhase}); bounded recovery verified. Publication did not succeed.");
             }
             catch (JournalFailure)
             {
-                return Error.New($"Publication {id.Value:D}: journal update failed or is uncertain; stop and reconcile.");
+                return Error.New(InitialPublicationFailures.JournalUncertain,
+                    $"Publication {id.Value:D}: journal update failed or is uncertain; stop and reconcile.");
             }
         }
     }

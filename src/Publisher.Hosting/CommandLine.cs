@@ -454,8 +454,10 @@ public static class CommandLine
                                         output.WriteLine(installed.Attempt.FilesPublished
                                             ? "IIS unverified. Complete appsettings, configure IIS and start/verify the applications manually. No full installation certified."
                                             : "All planned local Hosting health checks passed; owner-managed settings were not inspected.");
+                                        if (installed.Attempt.CleanupUnverified)
+                                            error.WriteLine("Warning [APP28]: temporary workspace cleanup was not verified; inspect the physical workspace shown above.");
                                         return 0;
-                                    }, Fail: e => Fail(e.ToString()));
+                                    }, Fail: e => ProfilePublicationPresentation.Write(error, e));
                             }
                             finally { Console.CancelKeyPress -= cancel; }
                         }

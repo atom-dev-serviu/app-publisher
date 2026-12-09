@@ -15,6 +15,7 @@ public sealed record PublicationEventKind : MaintainedSpace<PublicationEventKind
     public static PublicationEventKind HealthVerified { get; } = new("HealthVerified");
     public static PublicationEventKind WorkspaceCleanupStarted { get; } = new("WorkspaceCleanupStarted");
     public static PublicationEventKind WorkspaceCleanupVerified { get; } = new("WorkspaceCleanupVerified");
+    public static PublicationEventKind WorkspaceCleanupWarning { get; } = new("WorkspaceCleanupWarning");
     public static PublicationEventKind FilesPublished { get; } = new("FilesPublished");
     public static PublicationEventKind Succeeded { get; } = new("Succeeded");
     public static PublicationEventKind FailedBeforeStartup { get; } = new("FailedBeforeStartup");
@@ -25,7 +26,7 @@ public sealed record PublicationEventKind : MaintainedSpace<PublicationEventKind
     public static PublicationEventKind InterventionRequired { get; } = new("InterventionRequired");
 
     public static Seq<PublicationEventKind> All => LanguageExt.Prelude.Seq<PublicationEventKind>(
-        CopyStarted, CopyVerified, ConfigurationHandoffStarted, ConfigurationConfirmed, StartRequested, HealthVerified, WorkspaceCleanupStarted, WorkspaceCleanupVerified, FilesPublished, Succeeded, FailedBeforeStartup, CancelledBeforeStartup, RecoveryStarted, RecoveryVerified, ConservedReverified, InterventionRequired);
+        CopyStarted, CopyVerified, ConfigurationHandoffStarted, ConfigurationConfirmed, StartRequested, HealthVerified, WorkspaceCleanupStarted, WorkspaceCleanupVerified, WorkspaceCleanupWarning, FilesPublished, Succeeded, FailedBeforeStartup, CancelledBeforeStartup, RecoveryStarted, RecoveryVerified, ConservedReverified, InterventionRequired);
 
     public static Fin<PublicationEventKind> Transform(Input input) =>
         All.FirstOrDefault(k => k.Value == input.Value) is { } kind
