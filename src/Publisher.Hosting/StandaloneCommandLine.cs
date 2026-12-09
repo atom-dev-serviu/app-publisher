@@ -97,11 +97,11 @@ internal static class StandaloneCommandLine
                     return ReconcileStandaloneAttempt.Get(new(inspection, attempt)).Run(recovery).Match(
                         Succ: result =>
                         {
-                            output.WriteLine($"Attempt {result.AttemptId:D} closed without installation. No deployment state was created by recovery.");
+                            output.WriteLine($"Attempt {result.AttemptId:D} closed without an attributed installation. Reconciliation requested no IIS or deployment changes.");
                             output.WriteLine("Run a fresh preview before a separate --apply. Existing installations and source workspaces were not modified.");
                             return 0;
                         },
-                        Fail: _ => OperationalFailure("Reconciliation refused: verify the exact attempt, pinned source, phase history and current IIS/disk state."));
+                        Fail: _ => OperationalFailure("Reconciliation refused: verify exact attempt, pinned source and absent new targets. Only recognized preparation or HTTP pre-handoff history can be closed; configuration/startup and unknown effects require owner investigation."));
                 }
                 if (apply)
                 {

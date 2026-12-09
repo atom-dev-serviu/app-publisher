@@ -11,10 +11,12 @@ internal static class StandaloneAttemptRecovery
 {
     internal const string Closed = "ClosedWithoutInstallation";
     private const string Scope = "PublisherProvisioningNotStarted";
+    private const string PartialScope = "PublisherPreHandoffHttpResourcesAbsent";
 
-    internal static HashSet<string> RequireMatchingAttempt(JsonElement record, StandaloneInstallationPlan plan, Guid id)
+    internal static (HashSet<string> Prepared, bool ProvisioningRequested) RequireMatchingAttempt(JsonElement record, StandaloneInstallationPlan plan, Guid id)
     {
-        if (record.GetProperty("schemaVersion").GetInt32() != 1 ||
+        if (record.TryGetProperty("publicationKind", out _) ||
+            record.GetProperty("schemaVersion").GetInt32() != 1 ||
             !string.Equals(record.GetProperty("attempt").GetString(), id.ToString("N"), StringComparison.OrdinalIgnoreCase) ||
             record.GetProperty("composition").GetString() != plan.Composition.Version.Repository.Value ||
             record.GetProperty("tag").GetString() != plan.Composition.Version.Tag.Value ||
@@ -38,7 +40,26 @@ internal static class StandaloneAttemptRecovery
                 !string.Equals(raw.GetProperty("directory").GetString(), target.Destination.Value, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Attempt target provenance differs from the pinned plan.");
         }
-        return RequirePreProvisioning(record.GetProperty("events").EnumerateArray().ToArray(), names);
+        var history = record.GetProperty("events").EnumerateArray().ToArray();
+        if (!history.Any(e => e.GetProperty("phase").GetString() == "ProvisioningStarted"))
+            return (RequirePreProvisioning(history, names), false);
+
+        var prepared = RequirePreHandoff(history, names);
+        // Older attempts did not record enough endpoint evidence to certify
+        // removal of the precise resources. HTTPS additionally has HTTP.sys
+        // certificate bindings that the current observer does not establish.
+        RequirePartialResourceScope(record, names, prepared);
+        foreach (var raw in targets)
+        {
+            var site = raw.GetProperty("site").GetString()!;
+            var target = plan.Targets.Single(t => t.SiteName.Equals(site, StringComparison.OrdinalIgnoreCase));
+            var address = new Uri(target.Address.Value);
+            if (raw.GetProperty("port").GetInt32() != address.Port ||
+                raw.GetProperty("scheme").GetString() != address.Scheme ||
+                !string.Equals(raw.GetProperty("pool").GetString(), target.Pool.Value, StringComparison.OrdinalIgnoreCase))
+                throw new PublisherOperatorException("Recorded site, pool, port or scheme differs from the current pinned plan. Reconciliation cannot infer resource identity.", "REC05");
+        }
+        return (prepared, true);
     }
 
     internal static HashSet<string> RequirePreProvisioning(JsonElement[] events, HashSet<string> targets)
@@ -80,6 +101,67 @@ internal static class StandaloneAttemptRecovery
         return started;
     }
 
+    // This is deliberately not a general recovery state machine. A known
+    // prefix ending before configuration handoff is sufficient only when all
+    // previously prepared targets are independently proven absent.
+    internal static HashSet<string> RequirePreHandoff(JsonElement[] history, HashSet<string> names)
+    {
+        var provision = Array.FindIndex(history, e => e.GetProperty("phase").GetString() == "ProvisioningStarted");
+        if (provision <= 0 || history[provision - 1].GetProperty("phase").GetString() != "Prepared")
+            throw new PublisherOperatorException("Recognized completed preparation is required before partial-effect reconciliation.", "REC10");
+        var prepared = RequirePreProvisioning(history[..provision], names);
+        if (prepared.Count == 0)
+            throw new PublisherOperatorException("No prepared target identities were recorded.", "REC11");
+        var copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string last = "Prepared";
+        string? active = null;
+        for (int i = provision; i < history.Length; i++)
+        {
+            var e = history[i];
+            var phase = e.GetProperty("phase").GetString();
+            var target = e.TryGetProperty("target", out var t) ? t.GetString() : null;
+            bool valid = e.GetProperty("at").TryGetDateTimeOffset(out _) && (phase switch
+            {
+                "ProvisioningStarted" => last == "Prepared" && target is null,
+                "Provisioned" => last == "ProvisioningStarted" && target is null,
+                "CopyStarted" => (last is "Provisioned" or "CopyVerified") && target is not null &&
+                    prepared.Contains(target) && copied.Add(target),
+                "CopyVerified" => last == "CopyStarted" && target is not null &&
+                    string.Equals(target, active, StringComparison.OrdinalIgnoreCase),
+                "InterventionRequired" => i == history.Length - 1 && target is null,
+                _ => false
+            });
+            if (!valid)
+                throw new PublisherOperatorException("Attempt reached configuration handoff/startup or contains unrecognized effects. No closure is authorized; the owner must investigate external effects separately.", "REC10");
+            if (phase == "CopyStarted") active = target;
+            last = phase!;
+        }
+        return prepared;
+    }
+
+    private static void RequirePartialResourceScope(JsonElement record, HashSet<string> names, HashSet<string> prepared)
+    {
+        var root = record.GetProperty("root").GetString()!;
+        var ports = new HashSet<int>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in record.GetProperty("targets").EnumerateArray())
+        {
+            var site = target.GetProperty("site").GetString() ?? "";
+            if (!names.Contains(site) || !seen.Add(site) ||
+                !target.TryGetProperty("pool", out var pool) ||
+                !string.Equals(pool.GetString(), site, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(target.GetProperty("directory").GetString(), root + "\\" + site, StringComparison.OrdinalIgnoreCase) ||
+                !target.TryGetProperty("port", out var port) || !port.TryGetInt32(out var n) ||
+                n is < 1024 or > 65535 || !ports.Add(n) ||
+                !target.TryGetProperty("scheme", out var scheme) ||
+                scheme.GetString() is not ("http" or "https") ||
+                (prepared.Contains(site) && scheme.GetString() != "http"))
+                throw new PublisherOperatorException("Partial reconciliation needs complete recorded site, pool, path, port and scheme evidence. HTTPS provisioning residue is not supported.", "REC11");
+        }
+        if (!seen.SetEquals(names))
+            throw new PublisherOperatorException("Incomplete recorded target scope.", "REC11");
+    }
+
     internal static bool HasValidClosure(JsonElement record)
     {
         try
@@ -94,11 +176,14 @@ internal static class StandaloneAttemptRecovery
             if (closure.GetProperty("phase").GetString() != Closed ||
                 !closure.GetProperty("at").TryGetDateTimeOffset(out _) ||
                 closure.TryGetProperty("target", out _)) return false;
-            var started = RequirePreProvisioning(events[..^1], names);
             var proof = closure.GetProperty("verification");
-            if (proof.GetProperty("scope").GetString() != Scope ||
+            var scope = proof.GetProperty("scope").GetString();
+            if (scope is not (Scope or PartialScope) ||
                 proof.GetProperty("lastRecordedPhase").GetString() != events[^2].GetProperty("phase").GetString())
                 return false;
+            var partial = scope == PartialScope;
+            var started = partial ? RequirePreHandoff(events[..^1], names) : RequirePreProvisioning(events[..^1], names);
+            if (partial) RequirePartialResourceScope(record, names, started);
             var observed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var empty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var evidence in proof.GetProperty("targets").EnumerateArray())
@@ -117,14 +202,15 @@ internal static class StandaloneAttemptRecovery
                     default: return false;
                 }
             }
-            return empty.Count > 0 && observed.SetEquals(names) && started.IsSubsetOf(empty);
+            return empty.Count > 0 && observed.SetEquals(names) &&
+                (partial ? started.SetEquals(empty) : started.IsSubsetOf(empty));
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or KeyNotFoundException or FormatException)
         { return false; }
     }
 
     internal static void WriteClosure(Utf8JsonWriter writer, JsonElement record,
-        StandaloneDifferentialCandidate candidate, StandaloneIisObservation observation)
+        StandaloneDifferentialCandidate candidate, StandaloneIisObservation observation, bool provisioningRequested = false)
     {
         writer.WriteStartObject();
         foreach (var property in record.EnumerateObject())
@@ -139,7 +225,7 @@ internal static class StandaloneAttemptRecovery
         writer.WriteString("at", DateTimeOffset.UtcNow);
         writer.WriteString("phase", Closed);
         writer.WriteStartObject("verification");
-        writer.WriteString("scope", Scope);
+        writer.WriteString("scope", provisioningRequested ? PartialScope : Scope);
         writer.WriteString("lastRecordedPhase", history[^1].GetProperty("phase").GetString());
         writer.WriteStartArray("targets");
         foreach (var decision in candidate.Decisions)

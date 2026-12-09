@@ -459,7 +459,7 @@ public static class CommandLine
                         }
                         output.WriteLine("No deployment performed or authorized. Staged host/runtime and directory-access checks passed. SQL and effective configuration are the environment owner's responsibility.");
                         return 0;
-                    }, Fail: _ => diagnostic.Write(error, "Staging rejected: verify profile, source, bindings and host observations.")), Fail: e => Fail(e.ToString()));
+                    }, Fail: e => diagnostic.Write(error, "Staging rejected: verify profile, source, bindings and host observations.", e.Message)), Fail: e => Fail(e.ToString()));
             }
             catch (Exception ex)
             {
@@ -508,7 +508,7 @@ public static class CommandLine
                             output.WriteLine($"{a.Application.Resource.Value}\t{registry.PhysicalPath(r.Preparation.Workspace, a.Directory.Value)}\t{a.Manifest.Files.Count()} files");
                         output.WriteLine("Artifacts are retained for inspection; they do not authorize deployment.");
                         return 0;
-                    }, Fail: _ => diagnostic.Write(error, "Preparation rejected: verify the requested profile, tag and artifact evidence.")), Fail: e => Fail(e.ToString()));
+                    }, Fail: e => diagnostic.Write(error, "Preparation rejected: verify the requested profile, tag and artifact evidence.", e.Message)), Fail: e => Fail(e.ToString()));
             }
             catch (Exception ex) { diagnostic.Remember(ex, "Preparation"); return diagnostic.Write(error, "Preparation failed."); }
         }
@@ -570,7 +570,7 @@ public static class CommandLine
                         output.WriteLine("No IIS files, services, configuration, SQL or journal were modified. This is not deployment authorization.");
                         retained = true;
                         return 0;
-                    }, Fail: _ => diagnostic.Write(error, "Differential preparation rejected: verify live installations, source, journal and re-observation.")),
+                    }, Fail: e => diagnostic.Write(error, "Differential preparation rejected: verify live installations, source, journal and re-observation.", e.Message)),
                     Fail: e => Fail(e.ToString()));
             }
             catch (Exception ex)

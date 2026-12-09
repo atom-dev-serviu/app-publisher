@@ -128,6 +128,39 @@ public sealed partial class StandaloneWindowsIisTests
             }
             Assert.True(ReconcileStandaloneAttempt.Get(new(next, interruptedId)).Run(recovery).IsFail);
 
+            // Simulate an interrupted HTTP provisioning whose target directory
+            // the owner has explicitly removed. Publisher must not remove it.
+            Guid partialId;
+            using (var partial = StandalonePublicationJournal.Open(preview.Plan))
+            {
+                partialId = partial.Id;
+                partial.Record("PreparationStarted");
+                partial.Record("PinnedSourceAcquired");
+                partial.Record("ArtifactRestoreStarted", "a-new-service");
+                partial.Record("ArtifactBuildStarted", "a-new-service");
+                partial.Record("ArtifactPublishStarted", "a-new-service");
+                partial.Record("ArtifactPrepared", "a-new-service");
+                partial.Record("Prepared");
+                partial.Record("ProvisioningStarted");
+                partial.Record("InterventionRequired");
+            }
+            var partialPath = Path.Combine(root, "a-new-service");
+            Directory.CreateDirectory(partialPath);
+            File.WriteAllText(Path.Combine(partialPath, "owner-evidence.txt"), "fixture");
+            Assert.True(ReconcileStandaloneAttempt.Get(new(next, partialId)).Run(recovery).IsFail);
+            Assert.True(File.Exists(Path.Combine(partialPath, "owner-evidence.txt")));
+            Directory.Delete(partialPath, recursive: true);
+            Assert.Equal(partialId, Ok(ReconcileStandaloneAttempt.Get(new(next, partialId)).Run(recovery)).AttemptId);
+            using (var recovered = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, ".publisher", "attempts",
+                "attempt-" + partialId.ToString("N") + ".json"))))
+            {
+                Assert.True(StandaloneAttemptRecovery.HasValidClosure(recovered.RootElement));
+                Assert.Equal("PublisherPreHandoffHttpResourcesAbsent",
+                    recovered.RootElement.GetProperty("events").EnumerateArray().Last().GetProperty("verification").GetProperty("scope").GetString());
+            }
+            Assert.Equal(firstState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
+            Assert.Equal(originalManifestBytes, File.ReadAllBytes(oldManifest));
+
             var diffInstaller = new StandaloneIisInstaller(false, files =>
             {
                 confirmation.Add(files.ToArray());

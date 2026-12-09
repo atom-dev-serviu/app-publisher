@@ -144,13 +144,19 @@ internal sealed class StandalonePublicationJournal : IDisposable
             var path = AttemptFiles(journal).SingleOrDefault(file =>
                 Path.GetFileName(file).Equals("attempt-" + attemptId.ToString("N") + ".json",
                     StringComparison.OrdinalIgnoreCase))
-                ?? throw new IOException("The specified standalone attempt is missing.");
+                ?? throw new PublisherOperatorException("The specified standalone attempt is missing.", "REC02");
             using var record = ReadRecord(path);
             var state = record.RootElement;
-            var started = StandaloneAttemptRecovery.RequireMatchingAttempt(state, plan, attemptId);
+            var (started, provisioningRequested) = StandaloneAttemptRecovery.RequireMatchingAttempt(state, plan, attemptId);
             var selected = accepted.Selected.Select(t => t.SiteName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (!started.IsSubsetOf(selected))
-                throw new IOException("A previously prepared target is no longer an empty creation candidate.");
+            if (provisioningRequested ? !started.SetEquals(selected) : !started.IsSubsetOf(selected))
+                throw new PublisherOperatorException("Previously prepared targets must be absent and, after provisioning, the absent set must exactly match them.", "REC08");
+            if (provisioningRequested)
+            {
+                var ledger = FileVerifiedInstallationLedger.Read(plan.Root.Value);
+                if (selected.Any(ledger.Participants.ContainsKey))
+                    throw new PublisherOperatorException("An absent target is still recorded in the verified ledger. Resolve the contradiction before closing the attempt.", "LED02");
+            }
 
             Publisher.Spaces.Evidence.StandaloneIisObservation Reobserve()
             {
@@ -192,7 +198,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-                        StandaloneAttemptRecovery.WriteClosure(writer, state, accepted, after);
+                        StandaloneAttemptRecovery.WriteClosure(writer, state, accepted, after, provisioningRequested);
                     stream.Flush(flushToDisk: true);
                 }
                 if (new FileInfo(temp).Length > 1_048_576)
@@ -239,6 +245,7 @@ internal sealed class StandalonePublicationJournal : IDisposable
                         writer.WriteString("directory", targetEntry.Destination.Value);
                         writer.WriteString("pool", targetEntry.Pool.Value);
                         writer.WriteNumber("port", new Uri(targetEntry.Address.Value).Port);
+                        writer.WriteString("scheme", new Uri(targetEntry.Address.Value).Scheme);
                         writer.WriteEndObject();
                     }
                     writer.WriteEndArray();

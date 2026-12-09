@@ -32,8 +32,13 @@ internal sealed class ProfilePreparationDiagnostics
                 "ExecutionFailed", OperatorFailureDisposition.FailedWithoutProvisioning);
     }
 
-    internal int Write(TextWriter error, string fallback) =>
-        OperatorFailurePresentation.Write(error, failure ?? new PublisherOperatorException(fallback, "APP02"));
+    internal int Write(TextWriter error, string fallback, string? modelMessage = null) =>
+        OperatorFailurePresentation.Write(error, failure ?? (modelMessage switch
+        {
+            "Requested environment is not configured for this profile." =>
+                new PublisherOperatorException("Requested environment is not configured for this profile.", "PRO01"),
+            _ => new PublisherOperatorException(fallback, "APP02")
+        }));
 
     internal bool HasFailure => failure is not null;
 

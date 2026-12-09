@@ -43,6 +43,42 @@ public sealed class StandaloneAttemptRecoveryTests
             data.RootElement.EnumerateArray().ToArray(), Names()));
     }
 
+    [Theory]
+    [InlineData("ProvisioningStarted")]
+    [InlineData("Provisioned")]
+    [InlineData("CopyStarted")]
+    [InlineData("CopyVerified")]
+    public void Partial_history_recovers_only_the_prepared_target_before_handoff(string last)
+    {
+        var events = new List<(string, string?)> { ("Opened", null), ("PreparationStarted", null),
+            ("PinnedSourceAcquired", null), ("ArtifactRestoreStarted", "new"),
+            ("ArtifactBuildStarted", "new"), ("ArtifactPublishStarted", "new"),
+            ("ArtifactPrepared", "new"), ("Prepared", null), ("ProvisioningStarted", null) };
+        if (last != "ProvisioningStarted") events.Add(("Provisioned", null));
+        if (last is "CopyStarted" or "CopyVerified") events.Add(("CopyStarted", "new"));
+        if (last == "CopyVerified") events.Add(("CopyVerified", "new"));
+        events.Add(("InterventionRequired", null));
+        using var history = History(events.ToArray());
+        Assert.Equal("new", Assert.Single(StandaloneAttemptRecovery.RequirePreHandoff(
+            history.RootElement.EnumerateArray().ToArray(), Names())));
+    }
+
+    [Theory]
+    [InlineData("ConfigurationHandoffStarted", null)]
+    [InlineData("StartRequested", "new")]
+    [InlineData("CopyStarted", "old")]
+    [InlineData("Unrecognized", null)]
+    public void Handoff_unknown_effects_or_unprepared_copy_are_not_closable(string phase, string? target)
+    {
+        using var history = History(("Opened", null), ("PreparationStarted", null),
+            ("PinnedSourceAcquired", null), ("ArtifactRestoreStarted", "new"),
+            ("ArtifactBuildStarted", "new"), ("ArtifactPublishStarted", "new"),
+            ("ArtifactPrepared", "new"), ("Prepared", null), ("ProvisioningStarted", null),
+            ("Provisioned", null), (phase, target), ("InterventionRequired", null));
+        Assert.Equal("REC10", Assert.Throws<PublisherOperatorException>(() =>
+            StandaloneAttemptRecovery.RequirePreHandoff(history.RootElement.EnumerateArray().ToArray(), Names())).Code);
+    }
+
     [Fact]
     public void Unrecognized_target_and_out_of_order_events_are_rejected()
     {
