@@ -14,7 +14,7 @@ namespace Publisher.Grounding;
 // Standalone single-owner IIS installation. Does not infer an Aspire Composition.
 // This path provisions exactly one HTTP loopback site, without DNS/TLS bindings.
 public sealed class SingleServiceInitialization(bool useGitCredentialManager = false,
-    string? token = null, NuGetBuildCredentials? nugetCredentials = null)
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null)
 {
     internal static bool IsGateway(ResolvedPublicationTag version) =>
         version.Repository.Value is "atom-dev-serviu/api-gateway-security" or
@@ -156,7 +156,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
 
     private void Revalidate(SingleServiceInitPlan accepted)
     {
-        var latest = new GitTagReader(token, useGitCredentialManager)
+        var latest = new GitTagReader(token, useGitCredentialManager, tools)
             .Read(accepted.Version.Repository).Run();
         var version = Require(ResolvedPublicationTag.Transform(new(
             accepted.Version.Repository, accepted.Version.Tag, latest)));
@@ -170,7 +170,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
     private void VerifyCheckout(ResolvedPublicationTag version, string source)
     {
         string Git(params string[] arguments) =>
-            GitCommand.Run(source, token, false, useGitCredentialManager, arguments);
+            GitCommand.Run(source, token, false, useGitCredentialManager, tools, arguments);
         var remote = "https://github.com/" + version.Repository.Value + ".git";
         Git("init", "--quiet");
         Git("fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules",
@@ -213,6 +213,7 @@ public sealed class SingleServiceInitialization(bool useGitCredentialManager = f
             RedirectStandardOutput = true, RedirectStandardError = true,
             CreateNoWindow = true
         };
+        tools?.ConfigureBuild(start);
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
         nugetCredentials?.Configure(start, arguments[0]);
         using var process = Process.Start(start) ??

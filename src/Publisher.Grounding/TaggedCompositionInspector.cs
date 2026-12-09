@@ -8,10 +8,11 @@ namespace Publisher.Grounding;
 
 // Isolated read-only inspection of a verified source version. The entire
 // temporary checkout is owned and removed; no build or deployment occurs.
-public sealed class TaggedCompositionInspector(string? token = null, bool useGitCredentialManager = false)
+public sealed class TaggedCompositionInspector(string? token = null, bool useGitCredentialManager = false,
+    PublisherToolchain? tools = null)
 {
     public IO<VerifiedCompositionObservation> Inspect(ResolvedPublicationTag version) =>
-        IO.lift(() => InspectCore(version, r => $"https://github.com/{r.Value}.git", token, false, useGitCredentialManager));
+        IO.lift(() => InspectCore(version, r => $"https://github.com/{r.Value}.git", token, false, useGitCredentialManager, tools));
 
     // Deterministic public test fixture. No production CLI accepts local remote overrides.
     public static VerifiedCompositionObservation InspectFixture(ResolvedPublicationTag version,
@@ -39,27 +40,27 @@ public sealed class TaggedCompositionInspector(string? token = null, bool useGit
     }
 
     internal OwnedCheckout Acquire(ResolvedPublicationTag version) =>
-        AcquireCore(version, r => $"https://github.com/{r.Value}.git", token, false, useGitCredentialManager);
+        AcquireCore(version, r => $"https://github.com/{r.Value}.git", token, false, useGitCredentialManager, tools);
 
     internal static OwnedCheckout AcquireFixture(ResolvedPublicationTag version, IReadOnlyDictionary<string, string> repositories) =>
         AcquireCore(version, r => Path.GetFullPath(repositories[r.Value]), null, true, false);
 
     private static VerifiedCompositionObservation InspectCore(ResolvedPublicationTag version,
-        Func<RepositoryReference, string> remote, string? token, bool allowLocal, bool useGitCredentialManager)
+        Func<RepositoryReference, string> remote, string? token, bool allowLocal, bool useGitCredentialManager, PublisherToolchain? tools = null)
     {
-        var checkout = AcquireCore(version, remote, token, allowLocal, useGitCredentialManager);
+        var checkout = AcquireCore(version, remote, token, allowLocal, useGitCredentialManager, tools);
         try { return checkout.Observation; }
         finally { checkout.Lease.Delete(); }
     }
 
     private static OwnedCheckout AcquireCore(ResolvedPublicationTag version,
-        Func<RepositoryReference, string> remote, string? token, bool allowLocal, bool useGitCredentialManager)
+        Func<RepositoryReference, string> remote, string? token, bool allowLocal, bool useGitCredentialManager, PublisherToolchain? tools = null)
     {
         var lease = SourceWorkspaceDrive.Create();
         var workspace = lease.Directory;
         try
         {
-            string Git(string dir, params string[] args) => GitCommand.Run(dir, token, allowLocal, useGitCredentialManager, args);
+            string Git(string dir, params string[] args) => GitCommand.Run(dir, token, allowLocal, useGitCredentialManager, tools, args);
             ImmutableArray<RemoteTagObservation> Tags(RepositoryReference r) =>
                 GitTagReader.Parse(Git(workspace.FullName, "ls-remote", "--tags", "--", remote(r)));
 

@@ -37,7 +37,7 @@ public sealed partial class StandaloneIisInstaller
         using var journal = StandalonePublicationJournal.Open(plan); // Exclusive root lock for the entire attempt.
         var registry = differentialRegistryFactory?.Invoke() ??
             new PreparationWorkspaceRegistry(token: differentialToken,
-                useGitCredentialManager: differentialUseGcm);
+                useGitCredentialManager: differentialUseGcm, tools: differentialTools);
         var newTargets = candidate.Selected.ToArray();
         var retained = candidate.Conserved.ToArray();
         var committed = false;
@@ -74,7 +74,7 @@ public sealed partial class StandaloneIisInstaller
             journal.Record("PinnedSourceAcquired");
 
             var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
-                nugetCredentials: differentialNuGetCredentials);
+                nugetCredentials: differentialNuGetCredentials, tools: differentialTools);
             var prepared = new Dictionary<string, PreparedApplication>(StringComparer.OrdinalIgnoreCase);
             foreach (var target in newTargets)
             {

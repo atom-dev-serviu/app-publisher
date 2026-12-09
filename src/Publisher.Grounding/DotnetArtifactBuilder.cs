@@ -10,7 +10,7 @@ using Publisher.Spaces.Evidence;
 namespace Publisher.Grounding;
 
 public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry, bool generateEnvironmentTemplate = false,
-    NuGetBuildCredentials? nugetCredentials = null)
+    NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null)
 {
     public IO<Unit> Restore(PreparationWorkspace w, CompositionApplication a, DeploymentEnvironment e) => IO.lift(() =>
     {
@@ -116,6 +116,7 @@ public sealed class DotnetArtifactBuilder(PreparationWorkspaceRegistry registry,
         var checkout = registry.RequireOwned(workspace);
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = checkout.SourceDirectory,
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        tools?.ConfigureBuild(start);
         foreach (var arg in args) start.ArgumentList.Add(arg);
         // Explicit credentials are needed only for restore. Later commands use --no-restore.
         nugetCredentials?.Configure(start, args[0]);

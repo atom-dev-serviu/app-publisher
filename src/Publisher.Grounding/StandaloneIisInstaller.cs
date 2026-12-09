@@ -13,10 +13,11 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
     Func<IReadOnlyList<string>, bool> confirmOwnerConfiguration,
     Func<PreparationWorkspaceRegistry>? createRegistry = null,
     Action<string>? syntheticIisDiagnostic = null,
-    string? token = null, NuGetBuildCredentials? nugetCredentials = null)
+    string? token = null, NuGetBuildCredentials? nugetCredentials = null, PublisherToolchain? tools = null)
 {
     private readonly bool differentialUseGcm = useGitCredentialManager;
     private readonly string? differentialToken = token;
+    private readonly PublisherToolchain? differentialTools = tools;
     private readonly NuGetBuildCredentials? differentialNuGetCredentials = nugetCredentials;
     private readonly Func<IReadOnlyList<string>, bool> differentialConfigurationHandoff = confirmOwnerConfiguration;
     private readonly Func<PreparationWorkspaceRegistry>? differentialRegistryFactory = createRegistry;
@@ -42,7 +43,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
         RequireCleanCandidate(plan);
         using var journal = StandalonePublicationJournal.Open(plan);
         var registry = createRegistry?.Invoke() ??
-            new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager);
+            new PreparationWorkspaceRegistry(token: token, useGitCredentialManager: useGitCredentialManager, tools: tools);
         var committed = false;
         try
         {
@@ -56,7 +57,7 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
                 throw new IOException("Verified source differs from the accepted standalone plan.");
             journal.Record("PinnedSourceAcquired");
             var builder = new DotnetArtifactBuilder(registry, generateEnvironmentTemplate: true,
-                nugetCredentials: nugetCredentials);
+                nugetCredentials: nugetCredentials, tools: tools);
             var prepared = new List<PreparedApplication>();
             foreach (var resource in plan.Composition.Topology.StartupOrder)
             {

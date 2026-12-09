@@ -9,7 +9,11 @@ internal static class GitCommand
         Run(workingDirectory, token, allowLocal, useGitCredentialManager: false, arguments);
 
     public static string Run(string workingDirectory, string? token, bool allowLocal,
-        bool useGitCredentialManager, params string[] arguments)
+        bool useGitCredentialManager, params string[] arguments) =>
+        Run(workingDirectory, token, allowLocal, useGitCredentialManager, null, arguments);
+
+    public static string Run(string workingDirectory, string? token, bool allowLocal,
+        bool useGitCredentialManager, PublisherToolchain? tools, params string[] arguments)
     {
         if (useGitCredentialManager && token is not null)
             throw new InvalidOperationException("GitHub token and Git Credential Manager authentication are mutually exclusive.");
@@ -24,11 +28,12 @@ internal static class GitCommand
             File.WriteAllText(config, "");
             var hooks = Directory.CreateDirectory(Path.Combine(configDirectory.FullName, "hooks"));
             var template = Directory.CreateDirectory(Path.Combine(configDirectory.FullName, "template"));
-            var start = new ProcessStartInfo("git")
+            var start = new ProcessStartInfo(tools?.GitExecutable ?? "git")
             {
                 WorkingDirectory = workingDirectory, UseShellExecute = false,
                 RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             };
+            tools?.ConfigureGit(start);
             foreach (var argument in arguments) start.ArgumentList.Add(argument);
             foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
                 start.Environment.Remove(key);
@@ -63,7 +68,7 @@ internal static class GitCommand
                 start.Environment[$"GIT_CONFIG_VALUE_{i}"] = settings[i].Value;
             }
 
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start Git.");
+            using var process = StartGit(start);
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(120_000))
@@ -79,6 +84,19 @@ internal static class GitCommand
             return stdout.GetAwaiter().GetResult();
         }
         finally { OwnedWorkspace.Delete(configDirectory); }
+    }
+
+    private static Process StartGit(ProcessStartInfo start)
+    {
+        try { return Process.Start(start) ?? throw new InvalidOperationException("Unable to start Git."); }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            throw new PublisherOperatorException(
+                e.NativeErrorCode is 2 or 3
+                    ? "Git was not found. Install Git or configure git-path in .publisher/config.yaml (or --git-path)."
+                    : $"Git could not start (system error {e.NativeErrorCode}). Verify its executable and permissions.",
+                "SRC01", OperatorFailureDisposition.FailedWithoutProvisioning);
+        }
     }
 
     // Classify known failures without echoing Git stderr. Git or a credential helper
