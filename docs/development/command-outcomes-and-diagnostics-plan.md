@@ -279,3 +279,34 @@ Use every matrix ID as a traceable candidate case, map it to actual command/bran
 ## Open additions / observations
 
 Append new observations here before deciding their implementation. Record observed behavior, expected behavior, evidence, affected commands, proposed acceptance and decision status. This section intentionally starts empty; future ideas are not automatically accepted scope.
+
+### Local execution-root configuration (2026-12-09)
+
+Observed at SERVIU: publisher executable is in the installation root; repeating
+--root is redundant. Git was missing and installed machine-wide; portable Node
+was placed under .publisher/Tools. Accepted addition: standalone install/init
+use the current working directory unless --root is explicit, and read a local
+config.yaml from the selected root. CLI overrides file values. A port seed
+remains mandatory from one source. Git and Node paths may refer to a local
+executable or its containing directory; relative paths resolve against the
+installation root. No machine-wide PATH mutation. Git uses its selected executable
+for tag discovery and recursive checkout; .NET preparation gets selected
+Node/npm and Git directories in its child PATH. No unconditional Node requirement
+when no node-path is configured. Configuration cannot authorize apply or contain
+credentials or appsettings. Explicit config init creates a private template
+without overwriting, preview remains read-only. See [local configuration](standalone-local-configuration.md).
+
+| ID | Condition | Expected response |
+|---|---|---|
+| CFG01 | Invalid YAML, unknown/duplicate keys or unsupported shape | Reject before credentials, no arbitrary YAML values printed |
+| CFG02 | Inaccessible, linked, non-private configuration or creation failure | Explain path/permission requirement; do not modify deployment |
+| CFG03 | Invalid configured value | Identify key and admissible format |
+| CFG04 | Explicit tool path lacks required executable | Identify key and required executable; no silent fallback |
+| CFG05 | No first port from CLI/file | Explain both input sources (ARG02) |
+| CFG06 | Config initialization repeated | NoChangesRequired; never overwrite |
+| SRC01 | Git missing on ambient executable lookup | Explain install or git-path configuration |
+| CFG07 | Node path omitted | Do not block backend-only work; use inherited PATH |
+
+Implementation added on the diagnostics branch; CI and a real portable Node
+frontend build remain required evidence. Legacy profile commands are not given
+a deployment-root configuration implicitly.

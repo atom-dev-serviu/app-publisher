@@ -15,39 +15,25 @@ internal static class StandaloneCommandLine
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
         int Fail(string message) { error.WriteLine(message); return 2; }
-        if (args.Length < 7 || args[0] != "install")
-            return Fail("Usage: install NAME TAG ENV --root WINDOWS_PATH --first-port PORT [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID].");
-        var options = args.Skip(4).ToArray();
-        bool apply = options.Contains("--apply");
-        var reconcile = options.Where(s => s.StartsWith("--reconcile-attempt=", StringComparison.Ordinal)).ToArray();
-        Guid attempt = Guid.Empty;
-        if (reconcile.Length > 1 || (reconcile.Length == 1 &&
-            (apply || !Guid.TryParse(reconcile[0]["--reconcile-attempt=".Length..], out attempt) ||
-             attempt == Guid.Empty)))
-            return Fail("Reconciliation requires one valid --reconcile-attempt=GUID, without --apply.");
-        var root = options.Where((v, i) => i > 0 && options[i - 1] == "--root").ToArray();
-        var ports = options.Where((v, i) => i > 0 && options[i - 1] == "--first-port").ToArray();
-        var cert = options.Where(s => s.StartsWith("--https-certificate-thumbprint=", StringComparison.Ordinal)).ToArray();
-        if (root.Length != 1 || ports.Length != 1 || cert.Length > 1 ||
-            options.Count(x => x == "--root") != 1 || options.Count(x => x == "--first-port") != 1 ||
-            options.Count(x => x == "--apply") > 1 ||
-            options.Length != 4 + (apply ? 1 : 0) + cert.Length + reconcile.Length ||
-            !int.TryParse(ports[0], System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var port))
-            return Fail("Specify --root and --first-port, with optional --apply and HTTPS certificate reference. Authentication is prompted automatically.");
-        var certificate = cert.Length == 0
+        if (args.Length < 4 || args[0] != "install")
+            return Fail("Usage: install NAME TAG ENV [--root PATH] [--first-port PORT] [--git-path PATH] [--node-path PATH] [--https-certificate-thumbprint=THUMBPRINT] [--apply | --reconcile-attempt=GUID].");
+        StandaloneLocalOptions local;
+        try { local = StandaloneLocalOptions.Parse(args.Skip(4).ToArray(), true, Directory.GetCurrentDirectory()); }
+        catch (PublisherOperatorException failure) { return Fail($"Rejected [{failure.Code}]: {failure.Message}"); }
+        var apply = local.Apply;
+        var certificate = local.Certificate is null
             ? Fin.Succ(Option<LocalHttpsCertificateReference>.None)
-            : LocalHttpsCertificateReference.Transform(new(cert[0]["--https-certificate-thumbprint=".Length..]))
+            : LocalHttpsCertificateReference.Transform(new(local.Certificate))
                 .Map(c => LanguageExt.Prelude.Some(c));
         var parsed = from repository in ResolveCompositionRepository(args[1])
                      from tag in PublicationTag.Transform(new(args[2]))
                      from environment in DeploymentEnvironment.Transform(new(args[3]))
-                     from destination in WindowsInstallDirectory.Transform(new(root[0]))
-                     from first in LaboratoryPort.Transform(new(port))
+                     from first in LaboratoryPort.Transform(new(local.FirstPort))
                      from https in certificate
-                     select (repository, tag, environment, destination, first, https);
+                     select (repository, tag, environment, destination: local.Root, first, https);
         return parsed.Match(Succ: request =>
         {
+            local.Describe(output);
             // Credentials are entered via the console/stdin and never argv.
             var token = CommandLine.ReadSecret(input, "GitHub fine-grained PAT (hidden): ");
             if (!CommandLine.ValidSecret(token))
@@ -83,13 +69,13 @@ internal static class StandaloneCommandLine
             try
             {
                 var source = new SourceDiscoveryAlgebra(
-                    repo => Capture(new GitTagReader(token).Read(repo), "Git tag discovery: " + repo.Value),
-                    version => Capture(new TaggedCompositionInspector(token).Inspect(version), "Pinned source inspection: " + version.Repository.Value));
+                    repo => Capture(new GitTagReader(token, tools: local.Tools).Read(repo), "Git tag discovery: " + repo.Value),
+                    version => Capture(new TaggedCompositionInspector(token, tools: local.Tools).Inspect(version), "Pinned source inspection: " + version.Repository.Value));
                 var runtime = new StandaloneInspectionAlgebra(source,
                     plan => Capture(new StandaloneIisInspector().Observe(plan), "IIS observation"));
                 var inspection = new InspectStandaloneDifferentialInstallation.Request(request.repository, request.tag,
                     request.environment, request.destination, request.first, request.https);
-                if (reconcile.Length == 1)
+                if (local.ReconcileAttempt is Guid attempt)
                 {
                     var recovery = new StandaloneReconciliationAlgebra(runtime, (candidate, id) => Capture(StandaloneIisInstaller.ReconcileBeforeProvisioning(candidate, id), "Attempt reconciliation"));
                     return ReconcileStandaloneAttempt.Get(new(inspection, attempt)).Run(recovery).Match(
@@ -109,7 +95,7 @@ internal static class StandaloneCommandLine
                         foreach (var setting in settings) output.WriteLine("  " + setting);
                         output.WriteLine("Application startup is blocked until confirmation. Type CONFIGURED to continue; any other input leaves the journal unresolved.");
                         return string.Equals((input ?? Console.In).ReadLine(), "CONFIGURED", StringComparison.Ordinal);
-                    }, token: token, nugetCredentials: nuget);
+                    }, token: token, nugetCredentials: nuget, tools: local.Tools);
                     var execution = new StandaloneExecutionAlgebra(runtime,
                         plan => Capture(installer.Install(plan), "Initial installation", true),
                         candidate => Capture(installer.InstallDifferential(candidate), "Differential installation", true));

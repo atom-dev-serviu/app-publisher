@@ -98,8 +98,8 @@ public sealed class StandaloneCommandTests
         using var output = new StringWriter();
         using var error = new StringWriter();
         Assert.Equal(0, CommandLine.Run(["--help"], output, error));
-        Assert.Contains("install NAME TAG ENV --root PATH", output.ToString());
+        Assert.Contains("install NAME TAG ENV [--root PATH]", output.ToString());
         Assert.Contains("--reconcile-attempt=GUID", output.ToString());
-        Assert.Contains("init TAG --root PATH", output.ToString());
+        Assert.Contains("init TAG [--root PATH]", output.ToString());
     }
 }
