@@ -25,6 +25,25 @@ public sealed partial class StandaloneIisInstaller(bool useGitCredentialManager,
 
     public IO<Guid> Install(StandaloneInstallationPlan plan) => IO.lift(() => InstallCore(plan));
 
+    public IO<Unit> VerifyConservedOnly(StandaloneDifferentialCandidate candidate) => IO.lift(() =>
+    {
+        if (!candidate.AllConserved)
+            throw new PublisherOperatorException("No-change verification requires all targets to be conserved.", "APP02");
+        StandalonePublicationJournal.VerifyUnderLock(candidate.Plan, () =>
+        {
+            var baseline = ObserveConservedFiles(candidate.Conserved.ToArray(), candidate.Plan.Environment);
+            VerifyConserved(candidate, baseline);
+            var ledger = FileVerifiedInstallationLedger.Read(candidate.Plan.Root.Value);
+            if (candidate.Conserved.Any(target =>
+                !ledger.Participants.TryGetValue(target.SiteName, out var recorded) ||
+                recorded != ToVerifiedEntry(target)))
+                throw new PublisherOperatorException(
+                    "Conserved IIS resources and origin evidence were observed, but the verified installation ledger is incomplete or different. Reconcile the record; do not reinstall.",
+                    "APP27", OperatorFailureDisposition.RecordIncomplete);
+        });
+        return LanguageExt.Prelude.unit;
+    });
+
     public static IO<Guid> ReconcileBeforeProvisioning(StandaloneDifferentialCandidate candidate, Guid attemptId) =>
         IO.lift(() => StandalonePublicationJournal.ReconcileBeforeProvisioning(candidate, attemptId,
             plan => new StandaloneIisInspector().Observe(plan).Run(), VerifyHealth));

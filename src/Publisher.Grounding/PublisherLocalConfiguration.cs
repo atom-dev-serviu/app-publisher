@@ -36,7 +36,7 @@ public sealed record PublisherLocalConfiguration(int? FirstPort, string? GitPath
             VerifyFileAccess(path);
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             var bytes = new byte[MaxBytes + 1];
-            var length = stream.ReadAtLeast(bytes, bytes.Length, throwIfEndOfStream: false);
+            var length = stream.ReadAtLeast(bytes, bytes.Length, false);
             if (length > MaxBytes)
                 throw new PublisherOperatorException("config.yaml exceeds the 16 KiB limit.", "CFG01");
             return Parse(new UTF8Encoding(false, true).GetString(bytes, 0, length).TrimStart('\uFEFF'));

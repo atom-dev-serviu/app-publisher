@@ -45,6 +45,18 @@ internal sealed class StandalonePublicationJournal : IDisposable
         return (new FileStream(gatePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), journal);
     }
 
+    // A successful no-op verifies the target under the same exclusive lock,
+    // but must not append a fictitious publication attempt or ledger delta.
+    internal static void VerifyUnderLock(StandaloneInstallationPlan plan, Action verify)
+    {
+        var (gate, journal) = AcquireGate(plan.Root.Value, create: false);
+        using (gate)
+        {
+            RequireAdmission(plan.Root.Value, journal);
+            verify();
+        }
+    }
+
     private static string[] AttemptFiles(string journal)
     {
         var files = new List<string>();
@@ -69,24 +81,29 @@ internal sealed class StandalonePublicationJournal : IDisposable
     private static JsonDocument ReadRecord(string file) =>
         JsonDocument.Parse(File.ReadAllBytes(file), new JsonDocumentOptions { MaxDepth = 24 });
 
+    private static void RequireAdmission(string root, string journal)
+    {
+        foreach (var existing in AttemptFiles(journal))
+        {
+            using var record = ReadRecord(existing);
+            var state = record.RootElement;
+            if (!state.TryGetProperty("schemaVersion", out var schema) || schema.GetInt32() != 1 ||
+                !state.TryGetProperty("events", out var rawEvents) ||
+                rawEvents.ValueKind != JsonValueKind.Array || rawEvents.GetArrayLength() == 0 ||
+                (rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
+                 !StandaloneAttemptRecovery.HasValidClosure(state)))
+                if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, existing, root))
+                    throw new PublisherOperatorException($"Unresolved or unrecognized publication attempt {Path.GetFileName(existing)} blocks admission. Inspect its recorded phase and targets.");
+        }
+    }
+
     public static StandalonePublicationJournal Open(StandaloneInstallationPlan plan)
     {
         var (gate, journal) = AcquireGate(plan.Root.Value, create: true);
         FileStream? lockStream = gate;
         try
         {
-            foreach (var existing in AttemptFiles(journal))
-            {
-                using var record = ReadRecord(existing);
-                var state = record.RootElement;
-                if (!state.TryGetProperty("schemaVersion", out var schema) || schema.GetInt32() != 1 ||
-                    !state.TryGetProperty("events", out var rawEvents) ||
-                    rawEvents.ValueKind != JsonValueKind.Array || rawEvents.GetArrayLength() == 0 ||
-                    (rawEvents[rawEvents.GetArrayLength() - 1].GetProperty("phase").GetString() != "Succeeded" &&
-                     !StandaloneAttemptRecovery.HasValidClosure(state)))
-                    if (!StandaloneAdmission.IsRecognizedPreparationOnly(state, existing, plan.Root.Value))
-                        throw new PublisherOperatorException($"Unresolved or unrecognized publication attempt {Path.GetFileName(existing)} blocks admission. Inspect its recorded phase and targets.");
-            }
+            RequireAdmission(plan.Root.Value, journal);
             var id = Guid.NewGuid();
             var result = new StandalonePublicationJournal(id, lockStream, Path.Combine(journal,
                 "attempt-" + id.ToString("N") + ".json"), plan);

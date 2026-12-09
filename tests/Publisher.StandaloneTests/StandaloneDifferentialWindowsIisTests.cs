@@ -135,9 +135,11 @@ public sealed partial class StandaloneWindowsIisTests
                 return true;
             }, () => PreparationWorkspaceRegistry.ForFixture(sources));
             var diffExecution = new StandaloneExecutionAlgebra(inspected,
-                diffInstaller.Install, diffInstaller.InstallDifferential);
+                diffInstaller.Install, diffInstaller.InstallDifferential, diffInstaller.VerifyConservedOnly);
             var outcome = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
-            Assert.NotEqual(Guid.Empty, outcome.AttemptId);
+            Assert.False(outcome.NoChangesRequired);
+            Assert.NotNull(outcome.AttemptId);
+            Assert.NotEqual(Guid.Empty, outcome.AttemptId.Value);
             var secondState = FileVerifiedInstallationLedger.Read(root);
             Assert.Equal(2, secondState.Participants.Count);
             Assert.NotEqual(firstState.HeadId, secondState.HeadId);
@@ -155,7 +157,7 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.Equal(firstPort.Value, new Uri(after.Conserved.Single(t => t.SiteName == oldSite).Address.Value).Port);
             var attemptsRoot = Path.Combine(root, ".publisher", "attempts");
             using var journal = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(attemptsRoot,
-                "attempt-" + outcome.AttemptId.ToString("N") + ".json")));
+                "attempt-" + outcome.AttemptId!.Value.ToString("N") + ".json")));
             var events = journal.RootElement.GetProperty("events");
             Assert.Equal("Succeeded", events[events.GetArrayLength() - 1].GetProperty("phase").GetString());
             Assert.Contains(events.EnumerateArray(),
@@ -164,8 +166,13 @@ public sealed partial class StandaloneWindowsIisTests
             Assert.DoesNotContain(events.EnumerateArray(),
                 e => e.GetProperty("phase").GetString() == "CopyStarted" &&
                     e.GetProperty("target").GetString() == oldSite);
-            Assert.True(ExecuteStandaloneDifferentialInstallation.Get(new(next))
-                .Run(diffExecution).IsFail);
+            var attemptsBefore = Directory.GetFiles(attemptsRoot, "attempt-*.json").Length;
+            var noChanges = Ok(ExecuteStandaloneDifferentialInstallation.Get(new(next)).Run(diffExecution));
+            Assert.True(noChanges.NoChangesRequired);
+            Assert.Null(noChanges.AttemptId);
+            Assert.Equal(attemptsBefore, Directory.GetFiles(attemptsRoot, "attempt-*.json").Length);
+            Assert.Equal(secondState.HeadId, FileVerifiedInstallationLedger.Read(root).HeadId);
+            Assert.Equal(2, confirmation.Count);
         }
         catch (Exception ex)
         {

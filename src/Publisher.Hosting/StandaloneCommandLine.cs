@@ -98,14 +98,20 @@ internal static class StandaloneCommandLine
                     }, token: token, nugetCredentials: nuget, tools: local.Tools);
                     var execution = new StandaloneExecutionAlgebra(runtime,
                         plan => Capture(installer.Install(plan), "Initial installation", true),
-                        candidate => Capture(installer.InstallDifferential(candidate), "Differential installation", true));
+                        candidate => Capture(installer.InstallDifferential(candidate), "Differential installation", true),
+                        candidate => Capture(installer.VerifyConservedOnly(candidate), "Conserved target verification"));
                     return ExecuteStandaloneDifferentialInstallation.Get(new(inspection)).Run(execution).Match(
                         Succ: result =>
                         {
-                            output.WriteLine($"Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
+                            if (result.NoChangesRequired)
+                                output.WriteLine("NoChangesRequired: all pinned targets were reverified; no installation attempt or ledger delta was created.");
+                            else
+                                output.WriteLine($"Succeeded: Standalone installation completed and verified. Attempt: {result.AttemptId:D}");
                             return 0;
                         },
-                        Fail: _ => OperationalFailure($"Standalone installation rejected during {stage}; run preview for target conditions."));
+                        Fail: e => safeFailure is null && e.Message.StartsWith("Standalone plan blocked: ", StringComparison.Ordinal)
+                            ? OperatorFailurePresentation.Write(error, new PublisherOperatorException(e.Message, "APP02"))
+                            : OperationalFailure($"Standalone installation rejected during {stage}; run preview for target conditions."));
                 }
                 return InspectStandaloneDifferentialInstallation.Get(inspection).Run(runtime).Match(
                     Succ: result =>
